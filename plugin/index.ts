@@ -2190,6 +2190,7 @@ const searchTool = defineTool({
     "真实体验/口碑（种草/避坑/测评）→ xhs,bili,zhihu,qianfan；" +
     "中文技术 → qianfan,se,jj；中文通用 → qianfan,tf；英文技术/硬件 → se,fcdev,hn；兜底 → tf,fcdev,qianfan。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
+    "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
     "quick 选 3 路候选；base 有 22 条注册路由；deep 有 27 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。",
