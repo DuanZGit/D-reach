@@ -217,32 +217,38 @@ async function defaultChannelAllowlist(): Promise<{
  */
 const INTENT_MODEL = process.env.D_REACH_INTENT_MODEL || "";
 
+// auto 档的固定底座：免费的通用网页搜索，每轮都跑、中英各查一遍。
+// 业内做法（Google AI Mode 的 query fan-out、ChatGPT/Claude 的 query rewrite、
+// Perplexity 的多子查询、SearXNG 的分类引擎组）都是「模型写检索词，后端固定」，
+// 模型不负责挑通用搜索引擎；所以这里底座写死，模型只补 0-3 个专项通道。
+const AUTO_BASE = ["tf", "parallel", "youcom", "anysearch", "tavily"];
+
+// 专项通道：站内/垂直库，只在问题需要时由模型挑；通用网页通道已在底座里，不进菜单
+const SPECIAL_MENU = CHANNEL_MENU.filter(([k]) => !AUTO_BASE.includes(k));
+
 const ROUTE_PROMPT =
-  "你是搜索路由器，不是问答助手。你的唯一任务是为用户搜索选通道，绝对不要回答问题本身。\n" +
-  "即使问题看起来是在向你提问（比如「研究下 X 有什么好方案」），也只选通道，不要回答。\n\n" +
-  "从下面通道里选 2-4 个最可能给出答案的。\n\n" +
-  "判断原则：\n" +
-  "- 找开源项目/仓库/轮子 → gh 必选\n" +
-  "- 问真实体验/值不值/避坑/种草/生活决策 → xhs + bili\n" +
-  "- 知乎站内/经验帖/行业讨论 → zhihu\n" +
-  "- 中文全网通用搜索 → zhihuall（5000 次/日，含非知乎站点）\n" +
-  "- 英文/独立网页库 → brave（自有索引，不经 Google）\n" +
-  "- 今天有什么热点/全网热议 → zhihuhot\n" +
-  "- 报错排障 → se + segfault + fcdev\n" +
-  "- 中文通用/本地生活/政策 → qianfan + serper\n" +
-  "- 概念定义/什么是X → wiki + qianfan\n" +
-  "- 对比选型 → fcs + exa + tf\n" +
-  "- 找最新动态 → langsearch + serper\n" +
-  "- 读链接/抓网页 → fcs\n" +
-  "- 学术论文 → fcres + oalex\n" +
-  "- 英文技术 → hn + fcdev\n\n" +
-  "只输出两行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
-  "通道：serper,qianfan\n" +
-  "英文：best web search api 2026\n\n" +
-  "第二行是把用户问题翻成英文检索关键词：3-6 个词，保留专有名词，去掉「研究下」「看看」「有什么」这类口语。\n" +
-  "英文通道（hn/se/gh/oalex/fcdev/exa/fcs/fcres）只用英文检索，中文 query 打过去恒 0 命中，所以这行必须有。\n\n" +
-  "可选通道：\n" +
-  CHANNEL_MENU.map(([k, v]) => `- ${k} ${v}`).join("\n");
+  "你是搜索检索词改写器，不是问答助手。绝对不要回答问题本身，只输出检索词。\n\n" +
+  "把用户的搜索意图改写成两版检索关键词：中文一版、英文一版。\n" +
+  "- 3-8 个词，保留专有名词、型号、版本号、年份；去掉「研究下」「看看」「有什么」「帮我」这类口语。\n" +
+  "- 英文版用英文圈子的说法（不要逐字直译）；中文版用中文圈子的说法。\n" +
+  "- 原句是哪种语言都要两版都写。\n\n" +
+  "再从下面的专项通道里挑 0-3 个（通用网页搜索已固定会跑，不用挑；不需要专项就写「无」）：\n" +
+  "- 找开源项目/仓库/轮子 → gh\n" +
+  "- 学术论文 → oalex,fcres\n" +
+  "- 报错排障/编程问答 → se,fcdev\n" +
+  "- 英文技术圈讨论 → hn\n" +
+  "- 中文技术社区 → jj,segfault\n" +
+  "- 真实体验/值不值/避坑/种草 → xhs,bili,zhihu\n" +
+  "- 概念定义/人物/地名 → wiki\n" +
+  "- 中文政策/本地生活/中文长尾 → qianfan,zhihuall\n" +
+  "- 最新动态/新闻 → langsearch\n" +
+  "- 电商/本地商家/Google 才有的 → serper\n\n" +
+  "只输出三行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
+  "中文：家用 NAS 选购 推荐 2026\n" +
+  "英文：best home NAS 2026 buying guide\n" +
+  "专项：xhs,zhihu\n\n" +
+  "可选专项通道：\n" +
+  SPECIAL_MENU.map(([k, v]) => `- ${k} ${v}`).join("\n");
 
 /**
  * 从模型输出里抠出合法通道名。
@@ -254,12 +260,12 @@ const ROUTE_PROMPT =
 function parseChannels(text: string): string[] {
   // 优先只看「通道：」那一行 —— 第二行的英文检索词里可能含 se / gh 这类短词，
   // 全文切词会误判成通道。模型没按格式输出时才退回全文切词。
-  const line = text.match(/通道\s*[:：]\s*(.+)/)?.[1] ?? text;
+  const line = text.match(/(?:专项|通道)\s*[:：]\s*(.+)/)?.[1] ?? "";
   const out: string[] = [];
   for (const tk of line.toLowerCase().split(/[^a-z0-9]+/)) {
     if (VALID_CHANNELS.includes(tk) && !out.includes(tk)) out.push(tk);
   }
-  return out.slice(0, 4);
+  return out.slice(0, 3);
 }
 
 /**
@@ -273,8 +279,16 @@ function parseEnglish(text: string): string {
   const m = text.match(/英文\s*[:：]\s*(.+)/);
   if (!m) return "";
   const q = m[1].trim().replace(/^["'“”‘’]+|[\s"'“”‘’]+$/g, "");
-  // 必须含成对英文字母，否则中文残留照样让英文通道 0 命中
-  return /[a-zA-Z]{2}/.test(q) ? q.slice(0, 120) : "";
+  // 必须含成对英文字母、且不含汉字，否则中文残留照样让英文通道 0 命中
+  return /[a-zA-Z]{2}/.test(q) && !/[\u4e00-\u9fff]/.test(q) ? q.slice(0, 120) : "";
+}
+
+/** 从「中文：xxx」抠出中文检索词；必须含汉字，否则当没拿到。 */
+function parseChinese(text: string): string {
+  const m = text.match(/中文\s*[:：]\s*(.+)/);
+  if (!m) return "";
+  const q = m[1].trim().replace(/^["'“”‘’]+|[\s"'“”‘’]+$/g, "");
+  return /[\u4e00-\u9fff]/.test(q) ? q.slice(0, 80) : "";
 }
 
 /**
@@ -290,10 +304,10 @@ function parseEnglish(text: string): string {
  * 失败返回 null，调用方退回 pickByIntent 正则 —— 判档猜错不能让检索挂掉。
  * 失败原因写 /tmp/dreach-intent.log 方便排查（不打扰用户）。
  */
-async function pickByIntentLLM(
+async function rewriteQuery(
   query: string,
   ctx: unknown,
-): Promise<{ on: string; why: string; unclear?: boolean; en?: string } | null> {
+): Promise<{ zh: string; en: string; extra: string[] } | null> {
   const reg = (ctx as { modelRegistry?: any })?.modelRegistry;
   const dbg = async (m: string) => {
     try {
@@ -332,11 +346,11 @@ async function pickByIntentLLM(
             role: "user",
             // 全部指令放 user：pi 的 complete 会叠加自己的默认 system 提示，
             // system 里的约束实测被冲淡过两次（先回正文、后回 "search"）。
-            content: `${ROUTE_PROMPT}\n\n搜索意图：${query}\n\n只输出那两行，不要回答这个问题。`,
+            content: `${ROUTE_PROMPT}\n\n搜索意图：${query}\n\n只输出那三行，不要回答这个问题。`,
           },
         ],
       },
-      { maxTokens: 120, temperature: 0 },
+      { maxTokens: 160, temperature: 0 },
     );
     raw = Array.isArray(res?.content)
       ? res.content
@@ -349,53 +363,31 @@ async function pickByIntentLLM(
     return null;
   }
 
-  const picked = parseChannels(raw);
+  const extra = parseChannels(raw);
+  const zh = parseChinese(raw);
   const en = parseEnglish(raw);
-  if (!picked.length) {
-    await dbg(`选路未命中，退回正则：${JSON.stringify(raw.slice(0, 100))}`);
+  if (!zh && !en) {
+    await dbg(`改写未命中，退回原句：${JSON.stringify(raw.slice(0, 100))}`);
     return null;
   }
   await dbg(
-    `模型选路 ${model.provider}/${model.id} → ${picked.join(",")} | 英文：${en || "(无)"}`,
+    `模型改写 ${model.provider}/${model.id} → 中：${zh || "(无)"} | 英：${en || "(无)"} | 专项：${extra.join(",") || "无"}`,
   );
-  return { on: picked.join(","), why: `模型选路：${picked.join(" + ")}`, en };
+  return { zh, en, extra };
 }
 
-function pickByIntent(query: string): { on: string; why: string; unclear?: boolean } {
-  const zh = /[\u4e00-\u9fff]/.test(query);
+/**
+ * 模型改写失败时的兜底：只用正则挑专项通道（底座照跑）。
+ * 语言不再参与选路 —— 中英两版检索词会同时打给底座，社区站各吃本站语言。
+ */
+function pickByIntent(query: string): { extra: string[]; why: string } {
   for (const s of SCENES) {
-    if (s.re.test(query)) return { on: s.on, why: s.why };
+    if (s.re.test(query)) {
+      const extra = s.on.split(",").filter((k) => !AUTO_BASE.includes(k)).slice(0, 3);
+      return { extra, why: s.why.split("：")[0] };
+    }
   }
-  // 技术词表：加了 AV/硬件/自建服务，否则「mpv-android truehd passthrough」
-  // 这种会掉进通用兜底，拿不到 SuperUser 那类讨论
-  const tech =
-    /\b(mtu|wireguard|docker|compose|k8s|kubernetes|python|java|rust|golang|node|api|sdk|http|tcp|udp|sql|git|nginx|redis|kafka|postgres|mysql|linux|bug|fix|mqtt|spdif|passthrough|bitstream|truehd|atmos|dts|codec|hdr|ffmpeg|mpv|vlc|plex|jellyfin|home ?assistant|nas|ssh|systemd|curl|json|yaml)\b/i.test(
-      query,
-    );
-  const code =
-    /(error|exception|traceback|compile|build|报错|编译|部署|配置|安装|依赖|函数)/i.test(
-      query,
-    );
-  if (zh && (code || tech))
-    return {
-      on: "qianfan,se,jj",
-      why: "中文技术：千帆 + StackExchange + 掘金",
-    };
-  if (zh)
-    return {
-      on: "qianfan,tf",
-      why: "中文通用：千帆 + TinyFish",
-    };
-  if (code || tech)
-    return {
-      on: "se,fcdev,hn",
-      why: "英文技术/硬件：StackExchange + Firecrawl Dev + HN",
-    };
-  return {
-    on: "tf,fcs,qianfan",
-    why: "未命中已知场景，先用 TinyFish + Firecrawl + 千帆兜底",
-    unclear: true,
-  };
+  return { extra: [], why: "" };
 }
 
 interface Hit {
@@ -414,8 +406,12 @@ interface ChannelResult {
 
 interface Parsed {
   channels: ChannelResult[];
-  /** 跨源共识段（同一 URL 被多个源同时排到前面）的原始条目 */
+  /** 合并排序段（去重后按多源命中排序，每条带〔中/英/中英〕）的原始条目 */
   consensus: string[];
+  /** 合并段标题里的计数（去重后 N 条：中文 a · 英文 b · 中英都命中 c） */
+  mergeHead?: string;
+  /** 双语检索说明行 */
+  bilingual?: string;
   summary: string;
   next: string;
   warn?: string;
@@ -439,6 +435,8 @@ function parseFanout(md: string): Parsed {
   let summary = "";
   let next = "";
   let health = "";
+  let mergeHead = "";
+  let bilingual = "";
 
   for (const raw of md.split("\n")) {
     const line = raw.trimEnd();
@@ -447,6 +445,11 @@ function parseFanout(md: string): Parsed {
     if (line.startsWith("### 🔀")) {
       cur = null;
       inConsensus = true;
+      mergeHead = line.match(/（(.+)）\s*$/)?.[1] ?? "";
+      continue;
+    }
+    if (line.startsWith("> 双语检索")) {
+      bilingual = line.slice(2).trim();
       continue;
     }
     if (inConsensus) {
@@ -515,7 +518,7 @@ function parseFanout(md: string): Parsed {
       if (plain) cur.hits.push({ title: plain[1], url: "", note: "" });
     }
   }
-  return { channels, consensus, summary, next, health };
+  return { channels, consensus, summary, next, health, mergeHead, bilingual };
 }
 
 function stateOf(ch: ChannelResult): string {
@@ -532,14 +535,21 @@ function renderSearch(
   title: string,
 ): string {
   const lines: string[] = [title];
-  if (parsed.consensus.length) {
-    lines.push("", "跨源共识（同一 URL 被多个源同时排到前面）：");
-    for (const c of parsed.consensus) lines.push(`- ${c}`);
+  if (parsed.bilingual) lines.push(`> ${parsed.bilingual}`);
+  const merged = parsed.consensus.length > 0;
+  if (merged) {
+    lines.push(
+      "",
+      `合并排序（${parsed.mergeHead || "去重后"}；〔中/英/中英〕= 哪种语言的检索命中）：`,
+    );
+    for (const c of parsed.consensus.slice(0, Math.max(8, perChannel * 5)))
+      lines.push(`- ${c.replace(/\*\*/g, "")}`);
+    lines.push("", "各路状态：");
   }
-  if (parsed.consensus.length) lines.push("");
   for (const ch of parsed.channels) {
     lines.push(`- ${ch.name}：${stateOf(ch)}`);
-    if (ch.status !== "ok" && ch.status !== "zero") continue;
+    // 合并段已经列了来源，分路只报状态，避免同一条链接重复两遍
+    if (merged || (ch.status !== "ok" && ch.status !== "zero")) continue;
     for (const hit of ch.hits.slice(0, perChannel)) {
       lines.push(`  · ${hit.title}${hit.url ? ` — ${hit.url}` : ""}`);
     }
@@ -580,6 +590,7 @@ async function runFanout(
   source = "",
   ctx?: unknown,
   resultLimit?: number,
+  given?: { zh?: string; en?: string },
 ): Promise<{
   md: string;
   secs: number;
@@ -587,6 +598,8 @@ async function runFanout(
   why: string;
   unclear?: boolean;
   warn?: string;
+  zh: string;
+  en: string;
 }> {
   const args = [FANOUT, query];
   if (profile === "deep") args.push("--deep");
@@ -595,14 +608,36 @@ async function runFanout(
   const requestedChannels = channels.trim();
   const explicitChannels = Boolean(requestedChannels);
   let on = requestedChannels || PROFILES[profile].on;
-  let en = "";
+  // 每一轮都要中英两版检索词：调用方给了就用，否则让模型改写；拿不到的那版退回原句
+  let zh = (given?.zh ?? "").trim();
+  let en = (given?.en ?? "").trim();
+  let extra: string[] = [];
+  let rewritten = false;
+  if (!zh || !en || (!on && profile === "auto")) {
+    const r = await rewriteQuery(query, ctx);
+    if (r) {
+      rewritten = true;
+      zh = zh || r.zh;
+      en = en || r.en;
+      extra = r.extra;
+    }
+  }
+  const isZh = /[\u4e00-\u9fff]/.test(query);
+  if (!zh && isZh) zh = query;
+  if (!en && !isZh) en = query;
   if (!on && profile === "auto") {
-    // 先让分类器模型判（语义判得准，用户要求效果优先），拿不到结果再退回关键词正则
-    const picked = (await pickByIntentLLM(query, ctx)) ?? pickByIntent(query);
-    on = picked.on;
-    why = picked.why;
-    en = (picked as { en?: string }).en ?? "";
-    unclear = picked.unclear === true;
+    let tag = "";
+    if (!rewritten) {
+      const fb = pickByIntent(query);
+      extra = fb.extra;
+      tag = fb.why;
+    }
+    on = [...AUTO_BASE, ...extra.filter((k) => !AUTO_BASE.includes(k))].join(",");
+    why =
+      `底座 ${AUTO_BASE.join("+")}（中英各一遍）` +
+      (extra.length ? ` + 专项 ${extra.join("+")}` : "") +
+      (tag ? `（规则兜底：${tag}）` : rewritten ? "" : "（检索词改写失败，按原句搜）");
+    unclear = !rewritten && !extra.length;
   }
   if (!explicitChannels && on) {
     const defaults = await defaultChannelAllowlist();
@@ -624,8 +659,9 @@ async function runFanout(
   if (on) args.push("--on", on);
   if (resultLimit !== undefined)
     args.push("--n", String(Math.min(Math.max(Math.floor(resultLimit), 1), 20)));
-  // 英文检索词：中文 query 打英文通道恒 0 命中（HN 0 条、SE 长中文被静默丢弃），
-  // 用模型译好的英文版；没拿到就退回原 query，行为与改动前一致。
+  // 中英两版不同 → fanout.sh 让通用网页通道各查一遍；社区站各吃本站语言。
+  // 哪版没拿到就不传，fanout.sh 退回原 query。
+  if (zh) args.push("--zh", zh);
   if (en) args.push("--en", en);
 
   const t0 = Date.now();
@@ -644,7 +680,7 @@ async function runFanout(
     String(stderr ?? "")
       .split("\n")
       .find((l) => l.includes("忽略未知通道") || l.includes("忽略未知 --on 通道")) ?? "";
-  return { md: stdout, secs: (Date.now() - t0) / 1000, on, why, unclear, warn };
+  return { md: stdout, secs: (Date.now() - t0) / 1000, on, why, unclear, warn, zh, en };
 }
 
 async function persist(md: string, tag: string): Promise<string> {
@@ -2180,15 +2216,12 @@ const searchTool = defineTool({
   name: "d_reach",
   label: "d-reach 检索",
   description:
-    "多通道并发检索。profile=auto（默认）按场景自动选 2-3 路，场景→通道对照表：" +
-    "本地生活/旅行（酒店/门票/攻略/美食/地址）→ qianfan,tf；" +
-    "对比选型（vs/对比/哪个好/值得）→ tf,exa,qianfan；" +
-    "时效天气政策（最新/发布/价格/固件/年份）→ langsearch,tf,qianfan；" +
-    "官方文档/API（api/sdk/文档/参数/用法）→ fcdev,qianfan,tf；" +
-    "排障（报错/卡住/不生效/端口冲突）→ se,fcdev,qianfan；" +
-    "学术（论文/arxiv/survey）→ oalex,crossref,fcres；" +
-    "真实体验/口碑（种草/避坑/测评）→ xhs,bili,zhihu,qianfan；" +
-    "中文技术 → qianfan,se,jj；中文通用 → qianfan,tf；英文技术/硬件 → se,fcdev,hn；兜底 → tf,fcdev,qianfan。" +
+    "中英双语多通道并发检索：每轮都会先把 query 改写成中文、英文两版检索词（也可用 zh/en 参数直接给），" +
+    "通用网页通道（tf/parallel/youcom/anysearch/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
+    "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
+    "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
+    "profile=auto（默认）= 固定底座 tf+parallel+youcom+anysearch+tavily（免费）+ 模型按意图补 0-3 个专项通道" +
+    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu 口碑 / wiki / qianfan,zhihuall / langsearch / serper）。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
@@ -2206,7 +2239,7 @@ const searchTool = defineTool({
         ],
         {
           description:
-            "auto=按场景选 2-3 路（默认）；quick=3 路候选；base=22 条注册路由；deep=27 条注册路由；实际请求数受默认启用清单影响",
+            "auto=免费底座 5 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=27 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
         },
       ),
     ),
@@ -2221,8 +2254,14 @@ const searchTool = defineTool({
     ),
     detail: Type.Optional(
       Type.Union([Type.Literal("brief"), Type.Literal("full")], {
-        description: "brief=每路 2-3 条（默认）；full=每路最多 8 条",
+        description: "brief=合并段约 10 条（默认）；full=合并段约 40 条、每路最多 8 条",
       }),
+    ),
+    zh: Type.Optional(
+      Type.String({ description: "可选：中文检索词（3-8 个词）。和 en 都给时跳过模型改写，省一次调用" }),
+    ),
+    en: Type.Optional(
+      Type.String({ description: "可选：英文检索词（3-8 个词，用英文圈子的说法，不要逐字直译）" }),
     ),
   }),
 
@@ -2235,13 +2274,14 @@ const searchTool = defineTool({
       };
     const profile = (params.profile ?? "auto") as Profile;
     try {
-      const { md, secs, on, why, unclear, warn } = await runFanout(
+      const { md, secs, on, why, unclear, warn, zh, en } = await runFanout(
         query,
         profile,
         params.channels ?? "",
         sourceTag(ctx),
         ctx,
         params.detail === "full" ? 8 : undefined,
+        { zh: params.zh, en: params.en },
       );
       const parsed = parseFanout(md);
       if (warn) parsed.warn = warn;
@@ -2271,6 +2311,8 @@ const searchTool = defineTool({
         ],
         details: {
           query,
+          zh,
+          en,
           profile,
           secs,
           file,

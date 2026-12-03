@@ -49,14 +49,15 @@ DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres"
 KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 
 # ---------- 参数 ----------
-Q=""; ENQ=""; DEEP=0; N=5; N_SET=0; ON=""; DEFAULT_DISABLED=""; ON_SET=0; FORCE=0
+Q=""; ENQ=""; ZHQ=""; DEEP=0; N=5; N_SET=0; ON=""; DEFAULT_DISABLED=""; ON_SET=0; FORCE=0
 LIST=0; LIST_FORMAT=table
 while [ $# -gt 0 ]; do
   case "$1" in
     --deep) DEEP=1 ;;
     --n) shift; N="${1:-5}"; N_SET=1 ;;
     --on) shift; ON="${1:-}"; ON_SET=1 ;;
-    --en) shift; ENQ="${1:-}" ;;   # 英文检索词：LLM 把中文 query 译好后传进来，英文通道用它
+    --en) shift; ENQ="${1:-}" ;;   # 英文检索词：LLM 把 query 译好后传进来，英文通道用它
+    --zh) shift; ZHQ="${1:-}" ;;   # 中文检索词：同上，中文通道用它；--zh 与 --en 不同时，通用网页通道中英各查一遍
     --force) FORCE=1 ;;   # 忽略健康状态，强制跑（调试/复检用）
     --list) LIST=1 ;;
     --json) LIST_FORMAT=json ;;   # 配合 --list；与它前后顺序无关
@@ -72,7 +73,8 @@ if [ "$LIST" = "1" ]; then
   exit $?
 fi
 ENQ="${ENQ:-$Q}"   # 没给 --en 时英文通道退回原 query，行为与改动前一致
-if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--en \"<english>\"]"; exit 2; fi
+ZHQ="${ZHQ:-$Q}"   # 没给 --zh 时中文通道退回原 query
+if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--zh \"<中文>\"] [--en \"<english>\"]"; exit 2; fi
 
 DEFAULT_LISTS=$(python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
   --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format lists) \
@@ -122,9 +124,15 @@ fi
 # CJK 检测：Crossref / OpenAlex 对中文 query 相关性差（c2 实测：中文 query 返回「水质监测站 /
 # 变电站 / 暖通」这类匹配到"配置/安装"字样的噪声）→ 中文 query 时自动跳过 Crossref
 CJK=$(python3 -c 'import sys,re;print("1" if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]",sys.argv[1]) else "0")' "$Q" 2>/dev/null || echo 0)
+# 英文通道真正吃的是 ENQ：只有拿不到英文版（ENQ 仍含中文）时才跳过只认英文的站
+ENCJK=$(python3 -c 'import sys,re;print("1" if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]",sys.argv[1]) else "0")' "$ENQ" 2>/dev/null || echo 0)
+# 双语：中英两版检索词不同 → 通用网页通道各查一遍（结果合并时标「中/英」）
+DUAL=0; [ "$ZHQ" != "$ENQ" ] && DUAL=1
+BILINGUAL=" tf serper tavily parallel youcom anysearch fcs brave exa langsearch "
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/zh" "$TMP/en"
 HEALTH="${D_REACH_HEALTH:-$HOME/.agent-reach/channels.json}"
 HEALTH_BAD=$(python3 - "$HEALTH" <<'PY' 2>/dev/null
 import json, sys
@@ -261,7 +269,7 @@ f_xhs() {    # 国内版小红书（需 xhs CLI 登录态；冷却 2 分钟）
     return 0
   }
   left=$(social_gate xhs 120) || { echo "cooldown:$left" > "$TMP/skip.xhs"; return 0; }
-  if timeout 22 xhs search "$Q" --json > "$TMP/xhs.json" 2> "$TMP/xhs.err"; then
+  if timeout 22 xhs search "$ZHQ" --json > "$TMP/xhs.json" 2> "$TMP/xhs.err"; then
     rc=0
   else
     rc=$?
@@ -290,7 +298,7 @@ f_bili() {   # B 站视频搜索（需登录态；冷却 90 秒）
   # 无关视频（实测「研究下 家庭平面图 有什么好方案」→ 捞出「研究下政策力度」）。
   # 所以先把口语前缀剥掉再截断。截断必须按字符不能用 cut -c（那是按字节，
   # 中文会被切出半个字变成乱码）。
-  BQ=$(printf '%s' "$Q" | python3 -c "import sys,re; s=re.sub(r'^(研究下|研究一下|研究|看看|看一下|看下|帮我|帮忙|帮忙看|查一下|查下|搜一下|搜下|找一下|找下|请问|想知道|有没有|有什么|什么|怎么|如何|能不能)\\s*','',sys.stdin.read().strip()); print(s[:20] or s)")
+  BQ=$(printf '%s' "$ZHQ" | python3 -c "import sys,re; s=re.sub(r'^(研究下|研究一下|研究|看看|看一下|看下|帮我|帮忙|帮忙看|查一下|查下|搜一下|搜下|找一下|找下|请问|想知道|有没有|有什么|什么|怎么|如何|能不能)\\s*','',sys.stdin.read().strip()); print(s[:20] or s)")
   timeout 22 bilibili video search --keyword "$BQ" --num 6 --json > "$TMP/bili.json" 2>/dev/null \
     || { rm -f "$TMP/bili.json"; return; }
   case "$(python3 -c "import json;print(json.load(open('$TMP/bili.json')).get('result',{}).get('count',0))" 2>/dev/null)" in
@@ -303,7 +311,7 @@ f_bili() {   # B 站视频搜索（需登录态；冷却 90 秒）
 f_se() {     # StackExchange 排障
   # 中文 query（调用方没给 --en）打 SO 恒 0 命中：q 是全词 AND，中文词组在 SO 上
   # 几乎无索引。实测 8 天里 23 轮中文 query 送去 se，全部 0 命中 → 直接跳过省 15s。
-  if [ "$CJK" = "1" ] && [ "$ENQ" = "$Q" ]; then
+  if [ "$ENCJK" = "1" ]; then
     echo "cjk" > "$TMP/skip.se"
     return 0
   fi
@@ -318,7 +326,7 @@ f_se() {     # StackExchange 排障
 }
 f_hn() {     # HN 深技术讨论
   # 同 f_se：HN 只认英文，中文 query 恒 0 命中（实测 8 天 6 次空转）
-  if [ "$CJK" = "1" ] && [ "$ENQ" = "$Q" ]; then
+  if [ "$ENCJK" = "1" ]; then
     echo "cjk" > "$TMP/skip.hn"
     return 0
   fi
@@ -328,7 +336,7 @@ f_hn() {     # HN 深技术讨论
 f_jj() {     # 掘金 中文技术长尾
   curl -s --max-time 12 -H 'Content-Type: application/json' -X POST \
     "https://api.juejin.cn/search_api/v1/search" \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"key_word":sys.argv[1],"id_type":0,"cursor":"0","limit":5,"search_type":0}))' "$Q")" \
+    -d "$(python3 -c 'import json,sys;print(json.dumps({"key_word":sys.argv[1],"id_type":0,"cursor":"0","limit":5,"search_type":0}))' "$ZHQ")" \
     -o "$TMP/jj.json" -w '%{http_code}' > "$TMP/jj.http" 2>/dev/null
 }
 f_oalex() {  # OpenAlex 学术
@@ -337,19 +345,19 @@ f_oalex() {  # OpenAlex 学术
     --data-urlencode 'mailto=d-reach@local' -o "$TMP/oalex.json" -w '%{http_code}' > "$TMP/oalex.http" 2>/dev/null
 }
 f_crossref() { # DOI 权威元数据（⚠️ 中文 query 会跑偏 → CJK 时跳过）
-  if [ "$CJK" = "1" ]; then
+  if [ "$ENCJK" = "1" ]; then
     echo "cjk" > "$TMP/skip.crossref"
     return 0
   fi
   curl -s --max-time 12 -G "https://api.crossref.org/works" \
-    --data-urlencode "query=$Q" --data-urlencode "rows=5" \
+    --data-urlencode "query=$ENQ" --data-urlencode "rows=5" \
     --data-urlencode 'select=title,DOI,URL,published' -o "$TMP/crossref.json" -w '%{http_code}' > "$TMP/crossref.http" 2>/dev/null
 }
 f_segfault() { # SegmentFault 中文技术长尾（-L 跟跳转；博客园已废弃）
   # 实测同站响应 2.3–11.4s 波动（q=rust 2.8s，q="rust tokio" 11.4s），
   # 14s 上限在并发时会被掐掉，放宽到 20s 让它跑完。
   curl -sL --compressed --max-time 20 -A "$UA" -G "https://segmentfault.com/search" \
-    --data-urlencode "q=$Q" -o "$TMP/segfault.html" -w '%{http_code}' > "$TMP/segfault.http" 2>/dev/null
+    --data-urlencode "q=$ZHQ" -o "$TMP/segfault.html" -w '%{http_code}' > "$TMP/segfault.http" 2>/dev/null
 }
 f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
   # 有 key 走 key：keyless 是 IP 级免费额度，耗尽后 429 要等十几小时（实测 retry_after 40699s）
@@ -367,7 +375,7 @@ f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
 f_qianfan() { # 百度千帆：生成式综合答案（非来源链接！）
   [ -f "$BAIDU/smart_search.py" ] || { echo "not-configured" > "$TMP/skip.qianfan"; echo "千帆配套技能未安装；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"; return 0; }
   run_command_with_timeout 50 "$TMP/qianfan.raw" "$TMP/qianfan.err" \
-    python3 "$BAIDU/smart_search.py" search "$Q"
+    python3 "$BAIDU/smart_search.py" search "$ZHQ"
   _qrc=$?
   sed -e '/^--- 配额状态 ---/,$d' -e '/^\[调度\]/d' "$TMP/qianfan.raw" > "$TMP/qianfan.txt" 2>/dev/null
   # 千帆报错时绝不能把错误文本当「AI 答案」渲染：报错、空输出、或 stderr 有内容 → 标 err
@@ -478,8 +486,9 @@ f_tavily() {   # Tavily keyless：无账号无 key，结果带 1400 字级正文
     -o "$TMP/tavily.json" -w '%{http_code}' > "$TMP/tavily.http" 2>/dev/null
 }
 f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结果带 excerpts + 发布日期
+  # 握手 3 步、每步 40s 上限，卡住时会把整轮拖到 2 分钟（2026-12-04 实测 126s）→ 外层统一 25s 封顶
   # 走 MCP 握手（initialize → notifications/initialized → tools/call），交给 mcp_call.py。
-  python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
+  timeout 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
     "$(python3 -c 'import json,sys;q=sys.argv[1];print(json.dumps({"objective":q,"search_queries":[q]}))' "$ENQ")" \
     > "$TMP/parallel.json" 2>/dev/null
   # 失败时脚本打 MCP_ERROR 行（不是 JSON），标 skip 而不是让解析器报「无响应」
@@ -491,7 +500,7 @@ f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结
 f_youcom() {   # You.com 免 key MCP（you-search）：100 次/天，官方称 p50 0.4s
   # 官方定价页明确「No API key, no account, no credit card」，走 ?profile=free 档。
   # 注意：该网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
-  python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
+  timeout 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
     "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":6}))' "$ENQ")" \
     > "$TMP/youcom.json" 2>/dev/null
   if [ "$(head -c 11 "$TMP/youcom.json" 2>/dev/null)" = "MCP_ERROR: " ]; then
@@ -521,7 +530,7 @@ f_zhihu() {   # 知乎开放平台站内搜索：需 ZHIHU_SEARCH_API_KEY（官�
   # 返回标题/摘要/赞同数/评论数；免费额度按开放平台控制台发放规则。
   _zk=$(sh "$DIR/load_key.sh" ZHIHU_SEARCH_API_KEY https://developer.zhihu.com 2>/dev/null) || { echo "key" > "$TMP/skip.zhihu"; return 1; }
   curl -s --max-time 20 -G 'https://developer.zhihu.com/api/v1/content/zhihu_search' \
-    --data-urlencode "Query=$Q" -d "Count=8" \
+    --data-urlencode "Query=$ZHQ" -d "Count=8" \
     -H "Authorization: Bearer $_zk" \
     -H "X-Request-Timestamp: $(date +%s)" \
     -o "$TMP/zhihu.json" -w '%{http_code}' > "$TMP/zhihu.http" 2>/dev/null
@@ -529,7 +538,7 @@ f_zhihu() {   # 知乎开放平台站内搜索：需 ZHIHU_SEARCH_API_KEY（官�
 f_zhihuall() {   # 知乎开放平台全网搜索：5000 次/日限免，中文全网（权威分级），需 ZHIHU_SEARCH_API_KEY
   _zk=$(sh "$DIR/load_key.sh" ZHIHU_SEARCH_API_KEY https://developer.zhihu.com 2>/dev/null) || { echo "key" > "$TMP/skip.zhihuall"; return 1; }
   curl -s --max-time 20 -G 'https://developer.zhihu.com/api/v1/content/global_search' \
-    --data-urlencode "Query=$Q" -d 'Count=8' \
+    --data-urlencode "Query=$ZHQ" -d 'Count=8' \
     -H "Authorization: Bearer $_zk" \
     -H "X-Request-Timestamp: $(date +%s)" \
     -o "$TMP/zhihuall.json" -w '%{http_code}' > "$TMP/zhihuall.http" 2>/dev/null
@@ -544,7 +553,7 @@ f_zhihuhot() {   # 知乎热榜：全站热点，与查询词无关（100 次/�
 }
 f_zhida() {   # 知乎直答（OpenAI 兼容 /v1/chat/completions）：AI 摘要，非来源（100 次/日）
   _zk=$(sh "$DIR/load_key.sh" ZHIHU_SEARCH_API_KEY https://developer.zhihu.com 2>/dev/null) || { echo "key" > "$TMP/skip.zhida"; return 1; }
-  _zbody=$(python3 -c 'import json,sys;print(json.dumps({"model":"zhida-fast-1p5","messages":[{"role":"user","content":sys.argv[1]}],"stream":False}))' "$Q")
+  _zbody=$(python3 -c 'import json,sys;print(json.dumps({"model":"zhida-fast-1p5","messages":[{"role":"user","content":sys.argv[1]}],"stream":False}))' "$ZHQ")
   curl -s --max-time 45 -X POST 'https://developer.zhihu.com/v1/chat/completions' \
     -H "Authorization: Bearer $_zk" \
     -H "X-Request-Timestamp: $(date +%s)" \
@@ -599,7 +608,7 @@ q=sys.argv[1]
 q=re.sub(r"(是什么|是谁|什么是|的定义是什么|的定义|的原理是什么|的原理|的历史|的由来|怎么用|如何使用|有什么用|介绍一下|是什么意思)[？?。，,]*$","",q.strip())
 q=re.sub(r"^(什么是|介绍一下|讲讲)", "", q)
 print(q.strip() or sys.argv[1])'
-  BASEQ=$(python3 -c "$STRIP" "$Q" 2>/dev/null || echo "$Q")
+  BASEQ=$(python3 -c "$STRIP" "$ZHQ" 2>/dev/null || echo "$ZHQ")
   os_search() {
     curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
       "https://zh.wikipedia.org/w/api.php" \
@@ -623,10 +632,10 @@ try:
     d=json.load(sys.stdin); s=(d.get("query") or {}).get("search") or []; print(s[0]["title"] if s else "")
 except Exception: print("")' 2>/dev/null
   }
-  TITLE=$(os_search "$Q")
+  TITLE=$(os_search "$ZHQ")
   [ -z "$TITLE" ] && TITLE=$(os_search "$BASEQ")
   [ -z "$TITLE" ] && TITLE=$(ls_search "$BASEQ")
-  [ -z "$TITLE" ] && TITLE=$(ls_search "$Q")
+  [ -z "$TITLE" ] && TITLE=$(ls_search "$ZHQ")
   if [ -z "$TITLE" ]; then
     printf '{"type":"none"}' > "$TMP/wiki.json"
     printf '200' > "$TMP/wiki.http"
@@ -643,7 +652,7 @@ except Exception: print("")' 2>/dev/null
   ZH_LEN=$(python3 -c 'import json,sys
 try: print(len(json.load(open(sys.argv[1])).get("extract") or ""))
 except Exception: print(0)' "$TMP/wiki.json" 2>/dev/null || echo 0)
-  if [ "${ZH_LEN:-0}" -lt 300 ] && [ -n "$ENQ" ] && [ "$ENQ" != "$Q" ]; then
+  if [ "${ZH_LEN:-0}" -lt 300 ] && [ -n "$ENQ" ] && [ "$ENQ" != "$ZHQ" ]; then
     EN_TITLE=$(curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
       "https://en.wikipedia.org/w/api.php" \
       --data-urlencode "action=query" --data-urlencode "list=search" \
@@ -699,6 +708,15 @@ launch() {   # $1 = 函数名；失败不拖垮整体
       *" $key "*) echo "health" > "$TMP/skip.$key"; return 0 ;;
     esac
   fi
+  case "$BILINGUAL" in
+    *" $key "*)
+      if [ "$DUAL" = "1" ]; then
+        # 通用网页通道：中文版、英文版各打一次，各写各的子目录，渲染时合并
+        ( TMP="$TMP/zh"; Q="$ZHQ"; ENQ="$ZHQ"; "$fn" ) &
+        ( TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+        return 0
+      fi ;;
+  esac
   ( "$fn" ) &
 }
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
@@ -717,6 +735,7 @@ export D_REACH_T0
 D_REACH_FP=$(cat "$DIR/fanout.sh" "$DIR/route_config.py" | md5sum 2>/dev/null | cut -c1-8)
 export D_REACH_FP
 
+D_REACH_ZHQ="$ZHQ" D_REACH_ENQ="$ENQ" D_REACH_DUAL="$DUAL" D_REACH_BILINGUAL="$BILINGUAL" \
 python3 - "$TMP" "$Q" "$N" "$DEEP" "$ON" "$DEFAULT_DISABLED" <<'PY'
 import json, os, re, sys, html, pathlib, time
 from datetime import datetime, timezone, timedelta
@@ -1335,6 +1354,22 @@ else:
 if DISABLED:
     _label += f"；未运行 {', '.join(sorted(DISABLED))}"
 print(f"## fanout「{Q}」— {_label}\n")
+ZHQ = os.environ.get("D_REACH_ZHQ") or Q
+ENQ = os.environ.get("D_REACH_ENQ") or Q
+DUAL = os.environ.get("D_REACH_DUAL") == "1"
+BILINGUAL = set((os.environ.get("D_REACH_BILINGUAL") or "").split())
+_cjk = lambda q: bool(re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]", q or ""))
+if DUAL:
+    print(f"> 双语检索：中文「{ZHQ}」｜英文「{ENQ}」；通用网页通道中英各查一遍，社区站只用本站语言\n")
+# 每路实际吃的是哪种语言：英文站吃 ENQ，中文站吃 ZHQ，其余单查时看原 query
+NATIVE_EN = {"se", "hn", "gh", "oalex", "crossref", "fcdev", "fcres"}
+NATIVE_ZH = {"qianfan", "jj", "segfault", "zhihu", "zhihuall", "zhihuhot", "zhida", "xhs", "bili", "wiki"}
+def native_lang(key):
+    if key in NATIVE_EN:
+        return "中" if _cjk(ENQ) else "英"
+    if key in NATIVE_ZH:
+        return "中" if _cjk(ZHQ) else "英"
+    return "中" if _cjk(Q) else "英"
 # ---------- 通道健康状态（跨轮记忆）----------
 HEALTH = pathlib.Path(os.environ.get("D_REACH_HEALTH") or os.path.expanduser("~/.agent-reach/channels.json"))
 
@@ -1454,7 +1489,31 @@ def cprint(*a, **k):
 
 print = cprint
 skipped, failed = [], []
-for key, name, note, fn, deep_only in SECTIONS:
+TMP0 = tmp
+_orig_mark = mark
+_DUALMARK = {}      # 双查通道：中英两次的结论先攒着，最后合成一次（任一成功即成功）
+CUR_DUAL = False
+def mark(key, status, code=None):
+    if CUR_DUAL:
+        _DUALMARK.setdefault(key, []).append((status, code))
+        return
+    _orig_mark(key, status, code)
+
+def _iter_sections():
+    global tmp
+    for key, name, note, fn, deep_only in SECTIONS:
+        tmp = TMP0
+        # 健康挂起写在根目录（发射前就判掉了，没真打）→ 按单路渲染一次
+        if DUAL and key in BILINGUAL and read_skip(key) is None:
+            for sub, lang in (("zh", "中"), ("en", "英")):
+                tmp = os.path.join(TMP0, sub)
+                yield key, f"{name} · {lang}文检索", note, fn, deep_only, lang, True
+            tmp = TMP0
+        else:
+            yield key, name, note, fn, deep_only, native_lang(key), False
+
+for key, name, note, fn, deep_only, LANG, CUR_DUAL in _iter_sections():
+    KL = f"{key}·{LANG}" if CUR_DUAL else key
     if ONLY and key not in ONLY:
         continue                      # 本轮没请求这条路 → 不渲染（≠无响应）
     if key in DISABLED:
@@ -1482,36 +1541,36 @@ for key, name, note, fn, deep_only in SECTIONS:
                   f"（{NEEDS[_code]}；`--force` 可强跑）\n")
         else:
             print(f"### 🔇 {name} —— 连续失败 {bad} 次，挂起中{left}（`--force` 可强跑）\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "key":
         print(f"### 🔇 {name} —— 未配置 API key（写入 `~/.config/agents/env` 即解锁）\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "quota":
         print(f"### 🔇 {name} —— 已越免费线，本轮自动跳过\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "cjk":
         print(f"### 🔇 {name} —— 检测到中文 query，本轮自动跳过（这个通道只认英文词："
               f"中文打过去恒 0 命中，或只匹配上\"配置/安装\"这类字面词返回噪声；"
               f"调用方给出英文检索词就会自动放行）\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip and skip.startswith("cooldown:"):
         print(f"### 🔇 {name} —— {skip.split(':', 1)[1]} 分钟内刚搜过"
               f"（这类通道连打会触发风控验证码，所以设了最小间隔）\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "no-english":
         # 插件侧会包一层「跳过（note）」，这里不要再写「本轮跳过」否则双重嵌套
         print(f"### 🔇 {name} —— query 里没有英文关键词（GitHub 只认英文，中文搜不到）\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "captcha":
         print(f"### 🔇 {name} —— 平台风控要验证码，已挂起 6 小时不再打"
               f"（{NEEDS['antibot']}；`--force` 可强跑；不影响其余通道）\n")
-        failed.append(key); mark(key, "fail", "antibot")
+        failed.append(KL); mark(key, "fail", "antibot")
         continue
     if skip == "not-configured":
         v = health.get(key)
@@ -1522,16 +1581,16 @@ for key, name, note, fn, deep_only in SECTIONS:
             v.pop("code", None)
         detail = load_text(key + ".txt") or "本机未配置此渠道。"
         print(f"### 🔇 {name} —— 未配置，已跳过且不计失败：{detail.strip()[:180]}\n")
-        skipped.append(key); mark(key, "skip")
+        skipped.append(KL); mark(key, "skip")
         continue
     if skip == "err":
         detail = load_text(key + ".txt") or ""
         if key == "xhs":
             print(f"### ⚠️ {name} —— xhs CLI 搜索失败：{detail.strip()[:200]}\n")
-            failed.append(key); mark(key, "fail")
+            failed.append(KL); mark(key, "fail")
         else:
             print(f"### ⚠️ {name} —— 本机依赖不可用：{detail.strip()[:200]}\n")
-            failed.append(key); mark(key, "fail", "setup")
+            failed.append(KL); mark(key, "fail", "setup")
         continue
     try:
         rows = fn()
@@ -1546,7 +1605,7 @@ for key, name, note, fn, deep_only in SECTIONS:
                 "auth" if code in ("401", "403") else
                 "notfound" if code == "404" else "upstream")
         print(f"### ⚠️ {name} —— HTTP {code}（{NEEDS_TITLE.get(_cls, '上游异常')}，不是「没搜到」）\n")
-        failed.append(key); mark(key, "fail", _cls)
+        failed.append(KL); mark(key, "fail", _cls)
         continue
     if isinstance(rows, str):                      # 千帆文本
         body = rows.strip()
@@ -1554,14 +1613,14 @@ for key, name, note, fn, deep_only in SECTIONS:
             okc += 1; txt_only += 1; mark(key, "ok")
             print(f"### 💬 {name}\n_{note}_\n\n{body[:1800]}\n")
         else:
-            print(f"### ❌ {name} —— 无返回\n"); failed.append(key); mark(key, "fail", "empty")
+            print(f"### ❌ {name} —— 无返回\n"); failed.append(KL); mark(key, "fail", "empty")
     elif isinstance(rows, tuple):                  # ("ERR", msg)
         _msg = str(rows[1])
         _low = _msg.lower()
         _cls = "timeout" if ("超时" in _msg or "timed out" in _low or "timeout" in _low) else "upstream"
-        print(f"### ⚠️ {name} —— {_msg}\n"); failed.append(key); mark(key, "fail", _cls)
+        print(f"### ⚠️ {name} —— {_msg}\n"); failed.append(KL); mark(key, "fail", _cls)
     elif rows is None:
-        print(f"### ❌ {name} —— 通道无响应 / 超时\n"); failed.append(key); mark(key, "fail", "timeout")
+        print(f"### ❌ {name} —— 通道无响应 / 超时\n"); failed.append(KL); mark(key, "fail", "timeout")
     elif not rows:
         zero += 1; mark(key, "ok")
         print(f"### ⚪ {name} —— 通道正常，0 命中\n")
@@ -1571,11 +1630,21 @@ for key, name, note, fn, deep_only in SECTIONS:
         print(f"### ✅ {name}\n_{note}_\n")
         for rank, (t, u, x) in enumerate(rows):
             print(f"- [{t}]({u})" + (f" — {x}" if x else ""))
-            MERGE_ROWS.append((key, name, t, u, x, rank))
+            MERGE_ROWS.append((key, name, t, u, x, rank, LANG))
         print()
 
 # ---------- 恢复直输出：先出合并段，再放分节 ----------
 print = _orig_print
+tmp = TMP0
+CUR_DUAL = False
+for _k, _lst in _DUALMARK.items():
+    _st = [x[0] for x in _lst]
+    if "ok" in _st:
+        _orig_mark(_k, "ok")
+    elif "fail" in _st:
+        _orig_mark(_k, "fail", next(c for st, c in _lst if st == "fail"))
+    else:
+        _orig_mark(_k, "skip")
 
 def norm_url(u):
     """URL 归一化：去 fragment / utm 类参数 / www 前缀 / 尾斜杠，用于跨源判重。"""
@@ -1594,28 +1663,38 @@ def norm_url(u):
         return str(u).strip().lower()
 
 agg = {}
-for key, name, t, u, x, rank in MERGE_ROWS:
+for key, name, t, u, x, rank, lang in MERGE_ROWS:
     nu = norm_url(u)
     d = agg.get(nu)
     if d is None:
         # url 存归一化后的：判重靠它，展示也靠它（原 URL 常带 utm/rankingId 这类跟踪参数）
-        d = agg[nu] = {"title": t, "url": nu, "snippet": x or "", "hits": []}
-    d["hits"].append((key, rank))
+        d = agg[nu] = {"title": t, "url": nu, "snippet": x or "", "hits": [], "langs": set()}
+    d["hits"].append((key, rank, lang))
+    d["langs"].add(lang)
     if not d["snippet"] and x:
         d["snippet"] = x
 
 for d in agg.values():
     n = len(d["hits"])
-    d["score"] = n * sum(CH_W.get(k, DW) / (r + 1) for k, r in d["hits"])
+    # 同一网页中英两轮都命中 = 两票（hits 里本来就是两条）
+    d["score"] = n * sum(CH_W.get(k, DW) / (r + 1) for k, r, _l in d["hits"])
 
-multi = sorted((d for d in agg.values() if len(d["hits"]) >= 2),
-               key=lambda d: -d["score"])
+def _ltag(d):
+    return "中英" if len(d["langs"]) > 1 else next(iter(d["langs"]))
 
-if len(multi) >= 3:      # 少于 3 条说明各路本来就各说各话，合并段没信息量
-    print(f"### 🔀 跨源共识（{len(multi)} 条被 ≥2 个源同时排到前面）\n")
-    for d in multi[:10]:
-        srcs = " · ".join(f"{k}#{r + 1}" for k, r in sorted(d["hits"], key=lambda h: h[1]))
-        print(f"- **[{d['title']}]({d['url']})** — {len(d['hits'])} 源（{srcs}）"
+LANG_N = {"中": 0, "英": 0, "中英": 0}
+for d in agg.values():
+    LANG_N[_ltag(d)] += 1
+ranked = sorted(agg.values(), key=lambda d: (-d["score"], -len(d["hits"])))
+MERGE_TOP = max(15, N * 3)
+
+if ranked:
+    print(f"### 🔀 合并排序（去重后 {len(ranked)} 条：中文 {LANG_N['中']} · 英文 {LANG_N['英']}"
+          f" · 中英都命中 {LANG_N['中英']}；前 {min(len(ranked), MERGE_TOP)} 条）\n")
+    for d in ranked[:MERGE_TOP]:
+        srcs = " · ".join(f"{k}#{r + 1}{'' if not DUAL else '·' + l}"
+                          for k, r, l in sorted(d["hits"], key=lambda h: h[1]))
+        print(f"- 〔{_ltag(d)}〕**[{d['title']}]({d['url']})** — {len(d['hits'])} 源（{srcs}）"
               + (f" — {d['snippet']}" if d["snippet"] else ""))
     print()
 
@@ -1658,6 +1737,8 @@ _head = (
     if total
     else "0 条来源" + (f"（{txt_only} 路只给了 AI 摘要，没有来源链接）" if txt_only else "")
 )
+if agg:
+    _head += f"，去重后 {len(agg)} 条（中文 {LANG_N['中']} · 英文 {LANG_N['英']} · 中英都命中 {LANG_N['中英']}）"
 print(f"---\n**汇总**：{_head}"
       + (f"；{zero} 路 0 命中" if zero else "")
       + (f"；{len(failed)} 路失败（{ '、'.join(failed) }）" if failed else "")
@@ -1683,6 +1764,8 @@ try:
     rec = {
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "query": Q,
+        "zh": ZHQ if DUAL else "",
+        "en": ENQ if DUAL else "",
         "on": ON or "",
         "deep": DEEP == "1",
         "source": os.environ.get("D_REACH_SOURCE") or "cli",

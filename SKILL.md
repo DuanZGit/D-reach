@@ -204,13 +204,21 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --on hn,oalex  # 临时只跑�
 bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --on xhs,bili  # 本轮只跑 XHS 和 B站
 bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --n 8         # 每路多列几条（显示条数）
 bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --force       # 忽略健康状态强跑（复检用）
+bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<english words>"  # 中英双查
 ```
 
-> 判档不在 fanout.sh 里做 —— 它只按配置清单、`--on` 和 `--deep` 跑。`auto` 选哪几路是插件的活：
-> 先问 classifier.dev（免 Key 免费额度，传 query + 11 个场景词，约 1.2s）要一个场景标签，
-> 拿到就按 `SCENES` 表映射通道；判不出再退回关键词正则；都不行就明说没把握并给通道菜单。
-> 场景里 `repo`（找开源项目）走 `gh,tf,qianfan`、`social`（真实体验/避坑）走 `xhs,bili,zhihu,qianfan`，
-> 两者都排在 `local` / `compare` 前面。XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。想换判档后端设 `D_REACH_CLASSIFIER_URL`（同一个 `{input,labels}` 契约），设空则禁用。
+**中英双查（2026-12-04 起，每一档都生效）**：插件每轮先让模型把 query 改写成「中文一版 + 英文一版」检索词
+（调用方传了 `zh`/`en` 就直接用，省一次模型调用；改写失败则缺的那版退回原句）。两版不同时：
+- 通用网页通道（`tf parallel youcom anysearch tavily serper brave fcs exa langsearch`）中英各打一次，限额通道额度按两次扣；
+- 社区/垂直站只喂本站语言：千帆、知乎、掘金、SegmentFault、小红书、B站、维基用中文；StackExchange、HN、GitHub、
+  OpenAlex、Crossref、Firecrawl 开发者/论文索引用英文。不再因为「原句是中文」就跳过英文站；
+- 通道健康按「任一语言成功就算成功、两种都失败才算失败」记一笔，不会因为双查把连败计数翻倍。
+
+> 判档不在 fanout.sh 里做。`auto` 的做法照搬 Google AI Mode / ChatGPT / Perplexity：模型只写检索词，
+> 搜索后端固定 —— 免费底座 `tf + parallel + youcom + anysearch + tavily` 每轮都跑（中英各一遍），
+> 模型在同一次调用里再补 0-3 个专项通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
+> qianfan,zhihuall / langsearch / serper）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
+> XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。
 
 **通道健康状态**：每轮结果写进 `~/.agent-reach/channels.json`（ok / fail / streak_fail / suspend_until）。
 连续失败 ≥3 次的路进**挂起**，退避 10 分钟 → 30 分钟 → 2 小时封顶；挂起期内标 `🔇 挂起中，N 分钟后自动重试`，
@@ -220,11 +228,11 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --force       # 忽略健康状
 > 早期版本是「连败 3 次永久拉黑，只有成功才清零」—— 被拉黑的通道不再发请求，
 > 也就永远拿不到「成功」，从此静默消失、分不清坏了还是修好了。挂起到期重试解决这个死锁。
 
-**跨源共识段**：输出最前面是 `### 🔀 跨源共识`，把同一 URL 被 ≥2 个源同时排到前面的结果合并成一条，
-按「命中源数 × 加权名次」排序（SearXNG 的 `calculate_score` 同构）。条目形如
-`- **[标题](url)** — 3 源（serper#1 · tavily#2 · parallel#4）`。
-**判可信度先看这一段的源数**：3 个独立源都排前 2 名，比任何单路第 1 条都硬。
-分节视图保留在后面 —— 合并段看不到「哪路给的」，需要追某一类的细节时回分节里翻。
+**合并排序段**：输出最前面是 `### 🔀 合并排序（去重后 N 条：中文 a · 英文 b · 中英都命中 c）`，
+全部结果按 URL 去重后，按「命中源数 × 加权名次」排序（SearXNG 的 `calculate_score` 同构）。同一网页被中英两轮
+都命中算两票。条目形如 `- 〔中英〕**[标题](url)** — 3 源（tf#1·中 · tf#2·英 · parallel#4·英）`。
+**判可信度先看源数**：多个独立源（或中英两套检索词）都排前面，比任何单路第 1 条都硬。
+分节视图保留在后面，双查通道分成「· 中文检索」「· 英文检索」两节。
 
 **输出怎么读**（每种标记对应不同动作，别混）：
 
