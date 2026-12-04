@@ -209,7 +209,7 @@ def _budget(d):
         lines2 = ["\n按次计费的通道（$/次 × 本月次数）："]
         for svc, n, usd in spend:
             warn = "  ⚠️ 已过月度警戒线" if usd >= SPEND_WARN_USD else ""
-            lines2.append(f"  {svc}: {n} 次 × ${price_str(svc)} = ${usd:.2f}"
+            lines2.append(f"  {svc}: {n} 次 × {price_str(svc)} = ${usd:.2f}"
                           f"（警戒线 ${SPEND_WARN_USD:.0f}/月）{warn}")
         out = "\n".join(lines) + "\n" + "\n".join(lines2)
     out += "\n\n今日可用（到裕度线）：" + "；".join(advice)
