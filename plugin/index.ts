@@ -27,7 +27,7 @@ import { promisify } from "node:util";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { registerPwaTools } from "./pwa.ts";
+import { registerPwaTools, routeSpecialUrl } from "./pwa.ts";
 
 const run = promisify(execFile);
 // 脚本目录解析：先用扩展自身 scripts/（内为指向 skill 的软链，一处真源），
@@ -2665,6 +2665,26 @@ async function fetchUrl(url: string, allowPrivate = false) {
     ? attempts.filter(([stage]) => LOCAL_STAGES.has(stage))
     : attempts;
 
+  // 融合层分流（pi-web-access）：GitHub 仓库/文件/PR、YouTube、直链图片走专用通道；
+  // 放在地址校验之后，内网地址不会进这里。返回 null 表示交还下面的十档。
+  if (!target.isPrivate) {
+    try {
+      const special = await routeSpecialUrl(url, { maxChars: 200000 });
+      if (special)
+        return {
+          ok: true as const,
+          got: { via: special.via, text: special.text, chars: special.chars },
+          skipped,
+        };
+    } catch (e) {
+      skipped.push({
+        stage: "专用分流",
+        cls: "parse",
+        detail: `GitHub/视频分流失败，改走常规抓取：${e instanceof Error ? e.message.slice(0, 120) : String(e)}`,
+      });
+    }
+  }
+
   // 上次已确认过不去的档，本轮直接跳过并把原因写进 skipped（用户看到「已确认」，不是「没跑」）
   const dead = await loadDead(url);
   for (const [stage, cls] of dead) {
@@ -3630,7 +3650,8 @@ export default function dReachExtension(pi: ExtensionAPI) {
   pi.registerTool(socialTool);
   pi.registerTool(decideTool);
   // 融合层（pwa.ts）：d_reach_check / d_reach_video；GitHub 与视频分流入口为 routeSpecialUrl
-  registerPwaTools(pi, fetchUrl);
+  // 第二参数是 allowPrivate：融合层抓取一律按公网规则，绝不放行内网
+  registerPwaTools(pi, (u: string) => fetchUrl(u, false));
 
   const runCommand = async (args: string, ctx: any, profile: Profile) => {
     const query = args.trim();

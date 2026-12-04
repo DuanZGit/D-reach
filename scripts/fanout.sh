@@ -170,6 +170,8 @@ BILINGUAL=" tf serper tavily parallel youcom anysearch fcs brave exa langsearch 
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# 被插件中止时：GNU timeout 默认另起进程组，已统一加 --foreground 留在本组，插件杀整组即可带走
+trap 'kill $(jobs -p) 2>/dev/null; exit 143' TERM INT
 mkdir -p "$TMP/zh" "$TMP/en"
 HEALTH="${D_REACH_HEALTH:-$HOME/.agent-reach/channels.json}"
 HEALTH_BAD=$(python3 - "$HEALTH" <<'PY' 2>/dev/null
@@ -307,7 +309,7 @@ f_xhs() {    # 国内版小红书（需 xhs CLI 登录态；冷却 2 分钟）
     return 0
   }
   left=$(social_gate xhs 120) || { echo "cooldown:$left" > "$TMP/skip.xhs"; return 0; }
-  if timeout 22 xhs search "$ZHQ" --json > "$TMP/xhs.json" 2> "$TMP/xhs.err"; then
+  if timeout --foreground 22 xhs search "$ZHQ" --json > "$TMP/xhs.json" 2> "$TMP/xhs.err"; then
     rc=0
   else
     rc=$?
@@ -337,11 +339,11 @@ f_bili() {   # B 站视频搜索（需登录态；冷却 90 秒）
   # 所以先把口语前缀剥掉再截断。截断必须按字符不能用 cut -c（那是按字节，
   # 中文会被切出半个字变成乱码）。
   BQ=$(printf '%s' "$ZHQ" | python3 -c "import sys,re; s=re.sub(r'^(研究下|研究一下|研究|看看|看一下|看下|帮我|帮忙|帮忙看|查一下|查下|搜一下|搜下|找一下|找下|请问|想知道|有没有|有什么|什么|怎么|如何|能不能)\\s*','',sys.stdin.read().strip()); print(s[:20] or s)")
-  timeout 22 bilibili video search --keyword "$BQ" --num 6 --json > "$TMP/bili.json" 2>/dev/null \
+  timeout --foreground 22 bilibili video search --keyword "$BQ" --num 6 --json > "$TMP/bili.json" 2>/dev/null \
     || { rm -f "$TMP/bili.json"; return; }
   case "$(python3 -c "import json;print(json.load(open('$TMP/bili.json')).get('result',{}).get('count',0))" 2>/dev/null)" in
     0) BQ2=$(printf '%s' "$BQ" | python3 -c "import sys; print(sys.stdin.read().strip()[:8])")
-       timeout 15 bilibili video search --keyword "$BQ2" --num 6 --json > "$TMP/bili.json" 2>/dev/null \
+       timeout --foreground 15 bilibili video search --keyword "$BQ2" --num 6 --json > "$TMP/bili.json" 2>/dev/null \
          || rm -f "$TMP/bili.json" ;;
   esac
 }
@@ -541,7 +543,7 @@ print(json.dumps(b))' "$ENQ")" \
 f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结果带 excerpts + 发布日期
   # 握手 3 步、每步 40s 上限，卡住时会把整轮拖到 2 分钟（2026-12-04 实测 126s）→ 外层统一 25s 封顶
   # 走 MCP 握手（initialize → notifications/initialized → tools/call），交给 mcp_call.py。
-  timeout 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
+  timeout --foreground 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
     "$(python3 -c 'import json,sys;q=sys.argv[1];print(json.dumps({"objective":q,"search_queries":[q]}))' "$ENQ")" \
     > "$TMP/parallel.json" 2>/dev/null
   # 失败时脚本打 MCP_ERROR 行（不是 JSON），标 skip 而不是让解析器报「无响应」
@@ -553,7 +555,7 @@ f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结
 f_youcom() {   # You.com 免 key MCP（you-search）：100 次/天，官方称 p50 0.4s
   # 官方定价页明确「No API key, no account, no credit card」，走 ?profile=free 档。
   # 注意：该网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
-  timeout 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
+  timeout --foreground 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
     "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":6}))' "$ENQ")" \
     > "$TMP/youcom.json" 2>/dev/null
   if [ "$(head -c 11 "$TMP/youcom.json" 2>/dev/null)" = "MCP_ERROR: " ]; then
