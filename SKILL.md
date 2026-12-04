@@ -165,7 +165,10 @@ $环境变量 → ~/.config/agents/env（用户级集中 env）→ <技能目录
 | LangSearch | `LANGSEARCH_API_KEY` | langsearch.com |
 | 知乎开放平台（站内搜索 / 全网搜索 / 热榜 / 直答，**同一个 key**） | `ZHIHU_SEARCH_API_KEY` | developer.zhihu.com（个人中心新建 Access Secret；日限免 知乎搜索 5000 / 全网 5000 / 热榜 100 / 直答 100 / 问题发现 100 / 知识库 500 / 创作 500 / 小工具 10 / 用户数据 10000） |
 | Brave Search（fanout 已接，base 档） | `BRAVE_API_KEY` | api-dashboard.search.brave.com/app/keys（每月 $5 免费 credits = 1,000 次；$5/1,000 requests，50 qps） |
+| You.com（fanout 已接，base 档） | `YOU_API_KEY` | you.com/platform（免费档 100 次/天走免 Key MCP；有 key 走官方 REST，**$5/1,000 次**，p50 约 0.4s） |
 | ~~腾讯元宝搜索 WSA~~ | 已弃用（2026-11-22 移除，按量计费且从未配 key） | — |
+
+> **You.com 必须优先走官方 REST**：免 Key MCP（`?profile=free`）实测握手三步各要 40 秒以上、英文查询 100% 超时；配了 `YOU_API_KEY` 时 `f_youcom` 直接打 `GET https://api.you.com/v1/search`（2 秒回），MCP 只在无 key 时作兜底。按次计费，单价记在 `quota.py:UNIT_PRICE_USD`，`quota.py budget` 会折算成美元并在超过 `SPEND_WARN_USD`（默认 $20/月）时提醒。You.com 没有公开的余额查询接口，余额只能看控制台。
 
 > Wikipedia 不需要 key，完全免费无限量；Firecrawl v2 Search（`POST /v2/search`）复用 `FIRECRAWL_API_KEY`，消耗同一份 credits。
 

@@ -46,6 +46,7 @@ LIMITS = {
     # browser_use 已移除：本机没有这个工具（pi 未注册、CLI 不存在），记了也是假账
     "xhs":         (None, 200),    # 登录态免费，防风控
     "bili":        (None, 200),
+    "youcom":      (None, 100),      # You.com 官方 Search API 免费档 100 次/天（2026-12-04 核实）
     "twitter":     (None, 100),
 }
 # 不限量、不记账的免 Key 通道（写在这里只为 budget 里提醒，别去 use 它们）
@@ -158,6 +159,19 @@ def _status(d):
     return out
 
 
+def price_str(svc):
+    """单价按「美分」显示更直观：0.005 → 0.5 美分。"""
+    return f"{UNIT_PRICE_USD[svc] * 100:g} 美分"
+
+
+# 按次计费的通道：单价（美元/次）。只有这些会在 budget 里折算成钱。
+UNIT_PRICE_USD = {
+    "youcom": 0.005,     # Web Search Standard $5/1K CALLS（官方 pricing，2026-12-04 核实）
+}
+# 月度花费警戒线（美元）。越过就提醒，不阻断。
+SPEND_WARN_USD = 20.0
+
+
 def _budget(d):
     """给 agent 看的规划视图：到裕度线还剩多少，以及今日可用建议。"""
     now = datetime.now(timezone.utc)
@@ -185,6 +199,19 @@ def _budget(d):
         elif day:
             advice.append(f"{svc} 日余量到裕度线 {max(sd - b['daily'], 0)} 次")
     out = "\n".join(lines)
+    # 按次计费的通道折算成美元：次数 × 单价，越过警戒线就点名
+    spend = []
+    for svc, price in UNIT_PRICE_USD.items():
+        n = _bucket(d, svc)["monthly"]
+        usd = n * price
+        spend.append((svc, n, usd))
+    if spend:
+        lines2 = ["\n按次计费的通道（$/次 × 本月次数）："]
+        for svc, n, usd in spend:
+            warn = "  ⚠️ 已过月度警戒线" if usd >= SPEND_WARN_USD else ""
+            lines2.append(f"  {svc}: {n} 次 × ${price_str(svc)} = ${usd:.2f}"
+                          f"（警戒线 ${SPEND_WARN_USD:.0f}/月）{warn}")
+        out = "\n".join(lines) + "\n" + "\n".join(lines2)
     out += "\n\n今日可用（到裕度线）：" + "；".join(advice)
     out += ("\n免 Key 不限量通道（不记账，深挖优先铺满）：" + " / ".join(FREE_CHANNELS))
     off = d.get("_official") or {}

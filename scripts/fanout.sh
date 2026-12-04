@@ -552,9 +552,18 @@ f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结
     : > "$TMP/parallel.json"
   fi
 }
-f_youcom() {   # You.com 免 key MCP（you-search）：100 次/天，官方称 p50 0.4s
-  # 官方定价页明确「No API key, no account, no credit card」，走 ?profile=free 档。
-  # 注意：该网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
+f_youcom() {   # You.com 官方 Search API（X-API-Key），免费档 100 次/天
+  # 2026-12-04 改：免 Key MCP（?profile=free）实测握手每次都要 40 秒以上、英文查询 100% 超时，
+  # 官方 REST 端点 2 秒就回，所以换成带 key 的 REST。没配 key 时退回旧的 MCP 档。
+  _yck=$(sh "$DIR/load_key.sh" YOU_API_KEY https://you.com/platform 2>/dev/null) || _yck=""
+  if [ -n "$_yck" ]; then
+    curl -s --max-time 15 -G "https://api.you.com/v1/search" -H "X-API-Key: $_yck" \
+      --data-urlencode "query=$ENQ" --data-urlencode "count=6" \
+      -o "$TMP/youcom.json" -w '%{http_code}' > "$TMP/youcom.http" 2>/dev/null
+    [ "$(cat "$TMP/youcom.http" 2>/dev/null)" = "200" ] && charge youcom
+    return
+  fi
+  # 免 Key MCP 兜底：网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
   timeout --foreground 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
     "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":6}))' "$ENQ")" \
     > "$TMP/youcom.json" 2>/dev/null
