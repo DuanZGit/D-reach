@@ -13,9 +13,10 @@
  * 所有检索/记账逻辑仍在 skill 的 scripts/ 里，插件不复制一份。
  */
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +43,10 @@ const PARALLEL_MCP = "https://mcp.parallel.ai/mcp";
 const DATA_DIR = join(homedir(), ".agent-reach");
 const DEFAULTS_FILE = process.env.D_REACH_DEFAULTS_FILE || join(DATA_DIR, "fanout-defaults.json");
 const LAST_RUN = join(DATA_DIR, "last-run.md");
+const SEARCH_CACHE_TTL_MS = 15 * 60_000;
+const SEARCH_CACHE_KEEP_MS = 60 * 60_000;
+const FANOUT_TIMEOUT_MS = 200_000;
+const FANOUT_MAX_BUFFER = 8 << 20;
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -583,14 +588,21 @@ function sourceTag(ctx: any): string {
   }
 }
 
+interface FanoutOptions {
+  channels?: string;
+  source?: string;
+  ctx?: unknown;
+  resultLimit?: number;
+  given?: { zh?: string; en?: string };
+  signal?: AbortSignal;
+  recency?: string;
+  domains?: string[];
+}
+
 async function runFanout(
   query: string,
   profile: Profile,
-  channels: string,
-  source = "",
-  ctx?: unknown,
-  resultLimit?: number,
-  given?: { zh?: string; en?: string },
+  opts: FanoutOptions = {},
 ): Promise<{
   md: string;
   secs: number;
@@ -601,6 +613,17 @@ async function runFanout(
   zh: string;
   en: string;
 }> {
+  const {
+    channels = "",
+    source = "",
+    ctx,
+    resultLimit,
+    given,
+    signal,
+    recency,
+    domains,
+  } = opts;
+  if (signal?.aborted) throw abortedError();
   const args = [FANOUT, query];
   if (profile === "deep") args.push("--deep");
   let why = "";
@@ -663,17 +686,17 @@ async function runFanout(
   // 哪版没拿到就不传，fanout.sh 退回原 query。
   if (zh) args.push("--zh", zh);
   if (en) args.push("--en", en);
+  // b3 时间/站点过滤：接口形状与 fanout.sh 约定为 --recency <值>、--domains "a.com,-b.com"
+  if (recency) args.push("--recency", recency);
+  if (domains?.length) args.push("--domains", domains.join(","));
+  if (signal?.aborted) throw abortedError();
 
   const t0 = Date.now();
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (source) env.D_REACH_SOURCE = source;
   // 插件这边的 t0 比 fanout.sh 自己算的准（含进程启动），history 里的耗时以它为准
   env.D_REACH_T0 = String(Math.floor(t0 / 1000));
-  const { stdout, stderr } = await run("bash", args, {
-    timeout: 200_000,
-    maxBuffer: 8 << 20,
-    env,
-  });
+  const { stdout, stderr } = await runFanoutProcess(args, env, signal);
   // fanout.sh 把「忽略未知通道」打到 stderr。只取 stdout 会把它静默吞掉，
   // 用户看到头部写着原 channels 却不知道实际跑的是别的几路。
   const warn =
@@ -681,6 +704,221 @@ async function runFanout(
       .split("\n")
       .find((l) => l.includes("忽略未知通道") || l.includes("忽略未知 --on 通道")) ?? "";
   return { md: stdout, secs: (Date.now() - t0) / 1000, on, why, unclear, warn, zh, en };
+}
+
+/** 被 abort 时统一抛这个；execute 里据此返回「已中止」，不写缓存。 */
+function abortedError(): Error {
+  const err = new Error("已中止");
+  err.name = "AbortError";
+  return err;
+}
+
+function isAborted(err: unknown, signal?: AbortSignal): boolean {
+  return signal?.aborted === true || (err instanceof Error && err.name === "AbortError");
+}
+
+/**
+ * 跑 fanout.sh，保留 execFile 的 stdout/stderr 收集与 8MB maxBuffer 语义，
+ * 但改成 detached 子进程：fanout 是新进程组的组长，abort/超时时杀整个进程组，
+ * 连带 curl、python 这些孙进程一起终止，不会留下孤儿在后台继续跑。
+ */
+function runFanoutProcess(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortedError());
+      return;
+    }
+    const child = spawn("bash", args, {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env,
+    });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    let killed: "abort" | "timeout" | "maxBuffer" | "" = "";
+    let settled = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    let timeTimer: NodeJS.Timeout | undefined;
+
+    // 负的 pid = 整个进程组；组已不存在时 ESRCH，忽略即可
+    const killGroup = (sig: NodeJS.Signals) => {
+      if (!child.pid) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {}
+    };
+    const terminate = (why: "abort" | "timeout" | "maxBuffer") => {
+      if (killed || settled) return;
+      killed = why;
+      killGroup("SIGTERM");
+      // 2 秒还活着（比如 python 正在收尾）就 SIGKILL 整个组。
+      // 定时器不 unref：即使 bash 已经先退出、close 已触发，也要保证这颗
+      // 「补刀」真的落地，否则忽略 SIGTERM 的孙进程会变成孤儿。
+      killTimer = setTimeout(() => killGroup("SIGKILL"), 2000);
+    };
+    const onAbort = () => terminate("abort");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timeTimer = setTimeout(() => terminate("timeout"), FANOUT_TIMEOUT_MS);
+    timeTimer.unref?.();
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      outBytes += chunk.length;
+      if (outBytes > FANOUT_MAX_BUFFER) {
+        terminate("maxBuffer");
+        return;
+      }
+      outChunks.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (errBytes >= FANOUT_MAX_BUFFER) return;
+      errBytes += chunk.length;
+      errChunks.push(chunk);
+    });
+
+    const cleanup = () => {
+      if (timeTimer) clearTimeout(timeTimer);
+      // 终止流程里的 SIGKILL 补刀不能取消：close 只代表 bash 退了，
+      // 进程组里可能还有 curl/python 在跑。
+      if (killTimer && !killed) clearTimeout(killTimer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (killed === "abort") {
+        reject(abortedError());
+        return;
+      }
+      if (killed === "timeout") {
+        reject(
+          new Error(`d-reach 检索超时（${FANOUT_TIMEOUT_MS / 1000}s），已终止进程组`),
+        );
+        return;
+      }
+      if (killed === "maxBuffer") {
+        reject(new Error("stdout maxBuffer length exceeded"));
+        return;
+      }
+      const stdout = Buffer.concat(outChunks).toString("utf8");
+      const stderr = Buffer.concat(errChunks).toString("utf8");
+      if (code !== 0) {
+        // 与 execFile 的报错形状保持一致（execute 里只取前 300 字符）
+        reject(
+          new Error(
+            `Command failed: bash ${args.join(" ")}\n${stderr}`.trimEnd(),
+          ),
+        );
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 搜索缓存
+
+function searchCacheDir(): string {
+  return process.env.D_REACH_CACHE_DIR || join(DATA_DIR, "search-cache");
+}
+
+interface SearchCacheEntry {
+  md: string;
+  zh: string;
+  en: string;
+  on: string;
+  why: string;
+  ts: number;
+}
+
+/**
+ * 缓存键用「用户实际传入的东西」而非模型改写后的 zh/en：auto 档的改写每次
+ * 可能略有不同，拿改写结果做键等于永远不命中。
+ */
+function searchCacheKey(parts: {
+  query: string;
+  profile: Profile;
+  channels: string;
+  zh?: string;
+  en?: string;
+  recency?: string;
+  domains?: string[];
+  detail?: string;
+}): string {
+  const norm = {
+    v: 1,
+    query: parts.query.trim().replace(/\s+/g, " "),
+    profile: parts.profile,
+    channels: parts.channels
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .sort()
+      .join(","),
+    zh: (parts.zh ?? "").trim(),
+    en: (parts.en ?? "").trim(),
+    recency: parts.recency ?? "",
+    domains: (parts.domains ?? [])
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean)
+      .join(","),
+    detail: parts.detail ?? "brief",
+  };
+  return createHash("sha256").update(JSON.stringify(norm)).digest("hex").slice(0, 16);
+}
+
+/** 命中返回条目和「多少分钟前」；过期/损坏一律当未命中。 */
+async function readSearchCache(
+  key: string,
+): Promise<(SearchCacheEntry & { minutesAgo: number }) | null> {
+  try {
+    const file = join(searchCacheDir(), `${key}.json`);
+    const entry = JSON.parse(await readFile(file, "utf8")) as SearchCacheEntry;
+    if (!entry?.md || typeof entry.ts !== "number") return null;
+    const age = Date.now() - entry.ts;
+    if (age < 0 || age > SEARCH_CACHE_TTL_MS) return null;
+    return { ...entry, minutesAgo: Math.max(1, Math.round(age / 60_000)) };
+  } catch {
+    return null;
+  }
+}
+
+/** 写缓存时顺手清掉超过 1 小时的文件，避免目录无限长。 */
+async function writeSearchCache(
+  key: string,
+  entry: Omit<SearchCacheEntry, "ts">,
+): Promise<void> {
+  const dir = searchCacheDir();
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, `${key}.json`),
+      JSON.stringify({ ...entry, ts: Date.now() }),
+      "utf8",
+    );
+    const cutoff = Date.now() - SEARCH_CACHE_KEEP_MS;
+    for (const name of await readdir(dir)) {
+      if (!name.endsWith(".json")) continue;
+      const file = join(dir, name);
+      try {
+        if ((await stat(file)).mtimeMs < cutoff) await unlink(file);
+      } catch {}
+    }
+  } catch {
+    // 缓存写失败不影响检索结果
+  }
 }
 
 async function persist(md: string, tag: string): Promise<string> {
@@ -2226,7 +2464,9 @@ const searchTool = defineTool({
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
-    "quick 选 3 路候选；base 有 22 条注册路由；deep 有 27 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。",
+    "quick 选 3 路候选；base 有 22 条注册路由；deep 有 27 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
+    "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
+    "时间与站点过滤：recency=day/week/month/year 限定时间范围；domains 是站点名单，如 ['github.com','-pinterest.com']，无前缀=只要这些站，- 前缀=排除。",
   parameters: Type.Object({
     query: Type.String({ description: "检索词，中英文均可" }),
     profile: Type.Optional(
@@ -2263,9 +2503,34 @@ const searchTool = defineTool({
     en: Type.Optional(
       Type.String({ description: "可选：英文检索词（3-8 个词，用英文圈子的说法，不要逐字直译）" }),
     ),
+    fresh: Type.Optional(
+      Type.Boolean({
+        description:
+          "true=跳过 15 分钟结果缓存，强制重新检索（默认 false；命中缓存时标题会标「缓存，N 分钟前」）",
+      }),
+    ),
+    recency: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal("day"),
+          Type.Literal("week"),
+          Type.Literal("month"),
+          Type.Literal("year"),
+        ],
+        { description: "可选：只要最近一天/一周/一月/一年的结果（传给 fanout.sh --recency）" },
+      ),
+    ),
+    domains: Type.Optional(
+      Type.Array(Type.String(), {
+        maxItems: 20,
+        description:
+          "可选：站点过滤，最多 20 项，每项只能是域名（允许 a-z0-9.- 与前导 -）。" +
+          "无前缀=只保留这些站（如 'github.com'）；- 前缀=排除（如 '-pinterest.com'）。传给 fanout.sh --domains",
+      }),
+    ),
   }),
 
-  async execute(_id, params, _signal, _onUpdate, ctx) {
+  async execute(_id, params, signal, _onUpdate, ctx) {
     const query = params.query.trim();
     if (!query)
       return {
@@ -2273,21 +2538,104 @@ const searchTool = defineTool({
         isError: true,
       };
     const profile = (params.profile ?? "auto") as Profile;
+    if (!PROFILES[profile])
+      return {
+        content: [{ type: "text", text: `未知 profile：${String(profile)}` }],
+        isError: true,
+      };
+    const recency = params.recency;
+    if (recency !== undefined && !["day", "week", "month", "year"].includes(recency))
+      return {
+        content: [{ type: "text", text: "recency 只能是 day/week/month/year" }],
+        isError: true,
+      };
+    const domains: string[] = ((params.domains ?? []) as string[])
+      .map((d: string) => d.trim().toLowerCase())
+      .filter(Boolean);
+    if (domains.length > 20)
+      return {
+        content: [{ type: "text", text: "domains 最多 20 项" }],
+        isError: true,
+      };
+    const badDomain = domains.find((d: string) => !/^-?[a-z0-9][a-z0-9.-]*$/.test(d));
+    if (badDomain)
+      return {
+        content: [
+          {
+            type: "text",
+            text: `domains 项「${badDomain}」不合法：每项只能是域名（a-z0-9.-），可带一个前导 - 表示排除`,
+          },
+        ],
+        isError: true,
+      };
+    const detail = params.detail === "full" ? "full" : "brief";
+    const cacheKey = searchCacheKey({
+      query,
+      profile,
+      channels: params.channels ?? "",
+      zh: params.zh,
+      en: params.en,
+      recency,
+      domains,
+      detail,
+    });
+    const perChannel = detail === "full" ? 8 : profile === "quick" ? 3 : 2;
     try {
+      if (!params.fresh) {
+        const hit = await readSearchCache(cacheKey);
+        if (hit) {
+          const parsed = parseFanout(hit.md);
+          const file = await persist(hit.md, query);
+          const head =
+            `d-reach ${PROFILES[profile].label}（缓存，${hit.minutesAgo} 分钟前）` +
+            (hit.why ? ` · ${hit.why}` : hit.on ? ` · ${hit.on}` : "");
+          return {
+            content: [
+              {
+                type: "text",
+                text: `${renderSearch(parsed, perChannel, head)}\n\n完整结果：${file}`,
+              },
+            ],
+            details: {
+              query,
+              zh: hit.zh,
+              en: hit.en,
+              profile,
+              secs: 0,
+              cached: true,
+              cacheAgeMinutes: hit.minutesAgo,
+              file,
+              summary: parsed.summary,
+              channels: parsed.channels.map((c) => ({
+                name: c.name,
+                mark: c.mark,
+                status: c.status,
+                note: c.note,
+                count: c.hits.length,
+              })),
+            },
+          };
+        }
+      }
       const { md, secs, on, why, unclear, warn, zh, en } = await runFanout(
         query,
         profile,
-        params.channels ?? "",
-        sourceTag(ctx),
-        ctx,
-        params.detail === "full" ? 8 : undefined,
-        { zh: params.zh, en: params.en },
+        {
+          channels: params.channels ?? "",
+          source: sourceTag(ctx),
+          ctx,
+          resultLimit: detail === "full" ? 8 : undefined,
+          given: { zh: params.zh, en: params.en },
+          signal,
+          recency,
+          domains,
+        },
       );
       const parsed = parseFanout(md);
       if (warn) parsed.warn = warn;
       const file = await persist(md, query);
-      const perChannel =
-        params.detail === "full" ? 8 : profile === "quick" ? 3 : 2;
+      if (!signal?.aborted)
+        await writeSearchCache(cacheKey, { md, zh, en, on, why });
       // 规则没命中时必须明说自己没把握，并当场给出通道菜单 —— 让调用方
       // 一眼能看出「工具在猜」还是「按经验走」，不用再翻文档
       const MENU =
@@ -2327,6 +2675,11 @@ const searchTool = defineTool({
         },
       };
     } catch (err) {
+      if (isAborted(err, signal))
+        return {
+          content: [{ type: "text", text: "已中止" }],
+          details: { aborted: true },
+        };
       const msg = err instanceof Error ? err.message : String(err);
       return {
         content: [
@@ -2559,13 +2912,11 @@ export default function dReachExtension(pi: ExtensionAPI) {
     if (!query) return ctx.ui.notify("用法：/reach <检索词>", "warning");
     ctx.ui.notify(`d-reach ${profile} 检索中：${query}`, "info");
     try {
-      const { md, secs } = await runFanout(
-        query,
-        profile,
-        "",
-        sourceTag(ctx),
+      const { md, secs } = await runFanout(query, profile, {
+        source: sourceTag(ctx),
         ctx,
-      );
+        signal: ctx?.signal,
+      });
       const parsed = parseFanout(md);
       await persist(md, query);
       ctx.ui.notify(
