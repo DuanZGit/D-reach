@@ -121,7 +121,8 @@ for (const p of files) {
 
 const total = files.reduce((n, p) => n + readFileSync(p).length, 0);
 console.log(`${NAME}@${version} 打包完成：${files.length} 个文件，${(total / 1024).toFixed(0)} KB → ${STAGE}`);
-if (existsSync(pkgPath) && JSON.parse(readFileSync(pkgPath, "utf8")).version !== version) {
+// --dry-run 不写回版本号：只预览会打成什么，仓库里的 package.json 保持干净
+if (!dryRun && existsSync(pkgPath) && JSON.parse(readFileSync(pkgPath, "utf8")).version !== version) {
   writeFileSync(pkgPath, JSON.stringify({ ...current, version }, null, 2) + "\n");
   console.log(`版本号已写回 package.json：${version}`);
 }
