@@ -10,6 +10,8 @@
 #   fanout.sh "<query>" --deep       # 追加 enabledForDeep 清单
 #   fanout.sh "<query>" --n 8        # 每路最多列几条（默认 5）
 #   fanout.sh "<query>" --on hn,oalex # 本轮白名单
+#   fanout.sh "<query>" --recency week        # 只要最近一周（day|week|month|year）
+#   fanout.sh "<query>" --domains "a.com,-b.a.com"  # 站内/排除（无前缀=只要这些站，- 前缀=排除）
 #   fanout.sh --list                 # 列出通道与默认启用状态
 #   fanout.sh --list --json          # 插件和网关共用的机器可读路由信息
 # 默认清单：~/.agent-reach/fanout-defaults.json；D_REACH_DEFAULTS_FILE 可覆盖路径。
@@ -50,6 +52,7 @@ KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 
 # ---------- 参数 ----------
 Q=""; ENQ=""; ZHQ=""; DEEP=0; N=5; N_SET=0; ON=""; DEFAULT_DISABLED=""; ON_SET=0; FORCE=0
+RECENCY=""; DOMAINS=""
 LIST=0; LIST_FORMAT=table
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,6 +62,8 @@ while [ $# -gt 0 ]; do
     --en) shift; ENQ="${1:-}" ;;   # 英文检索词：LLM 把 query 译好后传进来，英文通道用它
     --zh) shift; ZHQ="${1:-}" ;;   # 中文检索词：同上，中文通道用它；--zh 与 --en 不同时，通用网页通道中英各查一遍
     --force) FORCE=1 ;;   # 忽略健康状态，强制跑（调试/复检用）
+    --recency) shift; RECENCY="${1:-}" ;;   # 时间过滤：day|week|month|year（能原生传的通道传原生参数）
+    --domains) shift; DOMAINS="${1:-}" ;;   # 网站过滤：a.com 只要这些站；-c.com 排除（- 优先）
     --list) LIST=1 ;;
     --json) LIST_FORMAT=json ;;   # 配合 --list；与它前后顺序无关
     -h|--help) sed -n '2,30p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -74,7 +79,40 @@ if [ "$LIST" = "1" ]; then
 fi
 ENQ="${ENQ:-$Q}"   # 没给 --en 时英文通道退回原 query，行为与改动前一致
 ZHQ="${ZHQ:-$Q}"   # 没给 --zh 时中文通道退回原 query
-if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--zh \"<中文>\"] [--en \"<english>\"]"; exit 2; fi
+if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--zh \"<中文>\"] [--en \"<english>\"] [--recency day|week|month|year] [--domains \"a.com,-b.com\"]"; exit 2; fi
+case "$RECENCY" in
+  ""|day|week|month|year) ;;
+  *) echo "[fanout] --recency 只能是 day|week|month|year" >&2; exit 2 ;;
+esac
+
+# 时间/网站过滤：原生支持的通道走各家 API 参数，其余在 python 合并阶段按 URL 主机名本地过滤。
+# Serper 用 tbs=qdr:d/w/m/y；Brave 用 freshness=pd/pw/pm/py；Tavily/Exa/LangSearch 在各自 JSON body 里传。
+_TBS=""
+case "$RECENCY" in
+  day) _TBS=qdr:d ;; week) _TBS=qdr:w ;; month) _TBS=qdr:m ;; year) _TBS=qdr:y ;;
+esac
+# include/exclude 域名列表（JSON 数组）：本地过滤与 Tavily/Exa 原生参数共用同一份解析。
+_DOM_JSON=$(python3 - "$DOMAINS" <<'PYDOM'
+import json, sys
+inc, exc = [], []
+for raw in (sys.argv[1] or "").split(","):
+    d = raw.strip().lower()
+    if not d:
+        continue
+    neg = d.startswith("-")
+    if neg:
+        d = d[1:]
+    d = d.split("://", 1)[-1].split("/", 1)[0].strip(".")
+    if not d:
+        continue
+    (exc if neg else inc).append(d)
+print(json.dumps([inc, exc]))
+PYDOM
+) || _DOM_JSON='[[],[]]'
+_INC_JSON=$(python3 -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1])[0]))' "$_DOM_JSON" 2>/dev/null || echo '[]')
+_EXC_JSON=$(python3 -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1])[1]))' "$_DOM_JSON" 2>/dev/null || echo '[]')
+export D_REACH_RECENCY="$RECENCY" D_REACH_DOMAINS="$DOMAINS" D_REACH_TBS="$_TBS"
+export D_REACH_INC_JSON="$_INC_JSON" D_REACH_EXC_JSON="$_EXC_JSON"
 
 DEFAULT_LISTS=$(python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
   --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format lists) \
@@ -450,7 +488,7 @@ f_langsearch() {
   gate langsearch || return 0
   curl -s --max-time 30 -X POST "https://api.langsearch.com/v1/web-search" \
     -H "Authorization: Bearer $LS_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":20}))' "$ENQ")" \
+    -d "$(python3 -c 'import json,os,sys;b={"query":sys.argv[1],"count":20};f={"day":"oneDay","week":"oneWeek","month":"oneMonth","year":"oneYear"}.get(os.environ.get("D_REACH_RECENCY",""));b.update({"freshness":f} if f else {});print(json.dumps(b))' "$ENQ")" \
     -o "$TMP/langsearch.json" -w '%{http_code}' > "$TMP/langsearch.http" 2>/dev/null
   [ "$(cat "$TMP/langsearch.http" 2>/dev/null)" = "200" ] && charge langsearch
 }
@@ -458,7 +496,15 @@ f_exa() {
   gate exa || return 0
   curl -s --max-time 20 -X POST "https://api.exa.ai/search" \
     -H "x-api-key: $EXA_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"numResults":10}))' "$ENQ")" \
+    -d "$(python3 -c 'import json,os,sys
+from datetime import datetime,timedelta,timezone
+b={"query":sys.argv[1],"numResults":10}
+days={"day":1,"week":7,"month":30,"year":365}.get(os.environ.get("D_REACH_RECENCY",""))
+if days: b["startPublishedDate"]=(datetime.now(timezone.utc)-timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+inc=json.loads(os.environ.get("D_REACH_INC_JSON") or "[]"); exc=json.loads(os.environ.get("D_REACH_EXC_JSON") or "[]")
+if inc: b["includeDomains"]=inc
+if exc: b["excludeDomains"]=exc
+print(json.dumps(b))' "$ENQ")" \
     -o "$TMP/exa.json" -w '%{http_code}' > "$TMP/exa.http" 2>/dev/null
   [ "$(cat "$TMP/exa.http" 2>/dev/null)" = "200" ] && charge exa
 }
@@ -473,7 +519,7 @@ f_serper() {
   gate serper || return 0
   curl -s --max-time 20 -X POST "https://google.serper.dev/search" \
     -H "X-API-KEY: $SP_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,sys,re;q=sys.argv[1];print(json.dumps({"q":q,"num":10,"gl":"cn" if re.search(r"[\u4e00-\u9fff]",q) else "us","hl":"zh-cn" if re.search(r"[\u4e00-\u9fff]",q) else "en"}))' "$Q")" \
+    -d "$(python3 -c 'import json,os,sys,re;q=sys.argv[1];b={"q":q,"num":10,"gl":"cn" if re.search(r"[\u4e00-\u9fff]",q) else "us","hl":"zh-cn" if re.search(r"[\u4e00-\u9fff]",q) else "en"};t=os.environ.get("D_REACH_TBS","");b.update({"tbs":t} if t else {});print(json.dumps(b))' "$Q")" \
     -o "$TMP/serper.json" -w '%{http_code}' > "$TMP/serper.http" 2>/dev/null
   [ "$(cat "$TMP/serper.http" 2>/dev/null)" = "200" ] && charge serper
 }
@@ -482,7 +528,14 @@ f_tavily() {   # Tavily keyless：无账号无 key，结果带 1400 字级正文
   # 与 serper 的区别：serper 只给标题+两行 snippet，它给整段正文，中文 query 实测 5/5 命中。
   curl -s --max-time 20 -X POST "https://api.tavily.com/search" \
     -H 'Content-Type: application/json' -H 'X-Tavily-Access-Mode: keyless' \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"max_results":8}))' "$ENQ")" \
+    -d "$(python3 -c 'import json,os,sys
+b={"query":sys.argv[1],"max_results":8}
+tr=os.environ.get("D_REACH_RECENCY","")
+if tr in ("day","week","month","year"): b["time_range"]=tr
+inc=json.loads(os.environ.get("D_REACH_INC_JSON") or "[]"); exc=json.loads(os.environ.get("D_REACH_EXC_JSON") or "[]")
+if inc: b["include_domains"]=inc
+if exc: b["exclude_domains"]=exc
+print(json.dumps(b))' "$ENQ")" \
     -o "$TMP/tavily.json" -w '%{http_code}' > "$TMP/tavily.http" 2>/dev/null
 }
 f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结果带 excerpts + 发布日期
@@ -563,8 +616,13 @@ f_zhida() {   # 知乎直答（OpenAI 兼容 /v1/chat/completions）：AI 摘要
 f_brave() {   # Brave Search API：自有索引（不经 Google/Bing），每月 $5 免费 credits ≈ 1000 次
   gate brave || return 0
   _bk=$(sh "$DIR/load_key.sh" BRAVE_API_KEY https://api-dashboard.search.brave.com/app/keys 2>/dev/null) || { echo "key" > "$TMP/skip.brave"; return 1; }
+  local _bfresh=()
+  case "$RECENCY" in
+    day) _bfresh=(-d "freshness=pd") ;; week) _bfresh=(-d "freshness=pw") ;;
+    month) _bfresh=(-d "freshness=pm") ;; year) _bfresh=(-d "freshness=py") ;;
+  esac
   curl -s --max-time 20 -G 'https://api.search.brave.com/res/v1/web/search' \
-    --data-urlencode "q=$Q" -d 'count=8' -d 'safesearch=moderate' \
+    --data-urlencode "q=$Q" -d 'count=8' -d 'safesearch=moderate' ${_bfresh[@]+"${_bfresh[@]}"} \
     -H "X-Subscription-Token: $_bk" -H 'Accept: application/json' \
     -o "$TMP/brave.json" -w '%{http_code}' > "$TMP/brave.http" 2>/dev/null
   [ "$(cat "$TMP/brave.http" 2>/dev/null)" = "200" ] && charge brave
@@ -737,8 +795,9 @@ export D_REACH_FP
 
 D_REACH_ZHQ="$ZHQ" D_REACH_ENQ="$ENQ" D_REACH_DUAL="$DUAL" D_REACH_BILINGUAL="$BILINGUAL" \
 python3 - "$TMP" "$Q" "$N" "$DEEP" "$ON" "$DEFAULT_DISABLED" <<'PY'
-import json, os, re, sys, html, pathlib, time
+import contextlib, fcntl, json, os, re, sys, html, pathlib, time
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
 
 # 收集本轮全部输出，历史详情（网关点一条看全文）要用 —— 覆盖 print 而不是到处插 buf.append
 _REAL_PRINT = print
@@ -794,12 +853,44 @@ def trunc(s, n=110):
     s = clean(s)
     return s[:n] + ("…" if len(s) > n else "")
 
+# ---------- 网站过滤（本地兜底）----------
+# 原生支持 include/exclude domains 的通道（Tavily/Exa）已在请求里传了；其余通道在这里按
+# URL 主机名过滤。无前缀=只要这些站，`-` 前缀=排除且优先；子域算命中（a.com 命中 www.a.com）。
+# recency 本地无法判断发布日期的结果不做二次过滤（保留，避免误杀）。
+DOMAIN_DROPPED = 0
+def _dom_tags(raw):
+    try:
+        return {str(x).lower().strip(".") for x in json.loads(raw or "[]") if str(x).strip()}
+    except Exception:
+        return set()
+_DOM_INC = _dom_tags(os.environ.get("D_REACH_INC_JSON"))
+_DOM_EXC = _dom_tags(os.environ.get("D_REACH_EXC_JSON"))
+
+def _host_match(host, d):
+    return bool(host) and (host == d or host.endswith("." + d))
+
+def _domain_ok(u):
+    global DOMAIN_DROPPED
+    if not _DOM_INC and not _DOM_EXC:
+        return True
+    try:
+        host = (urlsplit(u).hostname or "").lower().rstrip(".")
+    except Exception:
+        host = ""
+    keep = (not _DOM_INC or any(_host_match(host, d) for d in _DOM_INC)) \
+        and not any(_host_match(host, d) for d in _DOM_EXC)
+    if not keep:
+        DOMAIN_DROPPED += 1
+    return keep
+
 def rowify(pairs):
     """去重 + 截断；URL 必须是 http(s) 才算来源。"""
     out, seen = [], set()
     for t, u, x in pairs:
         t, u, x = clean(t), str(u or "").strip(), clean(x)
         if not t or not u.startswith("http") or u in seen:
+            continue
+        if not _domain_ok(u):
             continue
         seen.add(u)
         out.append((t[:170], u, x[:120]))
@@ -1379,12 +1470,45 @@ def load_health():
     except Exception:
         return {}
 
+@contextlib.contextmanager
+def _file_lock(path):
+    """跨进程互斥（照 quota.py 的 fcntl.flock 写法）；锁文件与数据文件同目录。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    fh = open(lock_path, "a+")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        fh.close()
+
+def _atomic_write(path, text):
+    """tmp + replace：读者永远看到完整文件，不会读到写一半的 JSON。"""
+    tmpf = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmpf.write_text(text, encoding="utf-8")
+    tmpf.replace(path)
+
+TOUCHED = set()     # 本轮真正改过的通道键：保存时只合并这些，别整份覆盖别的进程的更新
+
 def save_health(h):
     try:
-        HEALTH.parent.mkdir(parents=True, exist_ok=True)
-        tmpf = HEALTH.with_suffix(".tmp")
-        tmpf.write_text(json.dumps(h, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmpf.replace(HEALTH)
+        with _file_lock(HEALTH):
+            try:
+                disk = json.loads(HEALTH.read_text(encoding="utf-8"))
+            except Exception:
+                disk = {}
+            if not isinstance(disk, dict):
+                disk = {}
+            # 脚本指纹变了 → 磁盘上的旧结论也一并作废（与内存里启动时的处理保持一致）
+            for _k, _v in disk.items():
+                if isinstance(_v, dict) and _v.get("fp") and FP and _v["fp"] != FP:
+                    for _f in ("suspend_until", "suspend_secs", "code", "streak_fail"):
+                        _v.pop(_f, None)
+            for _k in TOUCHED:
+                if _k in h:
+                    disk[_k] = h[_k]
+            _atomic_write(HEALTH, json.dumps(disk, indent=2, ensure_ascii=False))
     except Exception:
         pass
 
@@ -1429,6 +1553,7 @@ def mark(key, status, code=None):
     到期自动重试一次：成功清零、失败继续升级。通道不会「跳过→不跑→永不成功」死锁。
     """
     v = health.setdefault(key, {"streak_fail": 0})
+    TOUCHED.add(key)
     ROUND.append({"key": key, "status": status})
     if FP:
         v["fp"] = FP
@@ -1742,7 +1867,8 @@ if agg:
 print(f"---\n**汇总**：{_head}"
       + (f"；{zero} 路 0 命中" if zero else "")
       + (f"；{len(failed)} 路失败（{ '、'.join(failed) }）" if failed else "")
-      + (f"；{len(skipped)} 路跳过（{ '、'.join(skipped) }）" if skipped else "") + "。\n")
+      + (f"；{len(skipped)} 路跳过（{ '、'.join(skipped) }）" if skipped else "")
+      + (f"；网站过滤去掉 {DOMAIN_DROPPED} 条" if DOMAIN_DROPPED else "") + "。\n")
 if weak:
     print(f"**通道健康**：{'、'.join(weak)}。\n")
 if need:
@@ -1755,7 +1881,8 @@ print("**下一步**：把上面冒出的人名/机构/版本号/术语回灌成
 # 网关和插件都靠它显示「最近查了什么、谁发起的、哪几路给了结果」。
 # 写失败不影响本轮输出：历史只是附加物。
 try:
-    hist = pathlib.Path(os.path.expanduser("~/.agent-reach/history.jsonl"))
+    hist = pathlib.Path(os.path.expanduser(
+        os.environ.get("D_REACH_HISTORY") or "~/.agent-reach/history.jsonl"))
     hist.parent.mkdir(parents=True, exist_ok=True)
     try:
         secs = round(time.time() - float(os.environ.get("D_REACH_T0") or 0), 1)
@@ -1773,17 +1900,27 @@ try:
         "ok": okc, "zero": zero, "fail": len(failed), "skip": len(skipped),
         "results": ROUND,
     }
-    with hist.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    # 只留最近 200 条，别让文件无限长
-    keep = hist.read_text(encoding="utf-8").splitlines()[-200:]
-    hist.write_text("\n".join(keep) + "\n", encoding="utf-8")
+    # 追加 + 裁剪必须在同一把锁里：并发轮次各读各的旧文件再整写会互相吞记录。
+    with _file_lock(hist):
+        try:
+            keep = hist.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            keep = []
+        keep.append(json.dumps(rec, ensure_ascii=False))
+        _atomic_write(hist, "\n".join(keep[-200:]) + "\n")
     # 每轮的完整 markdown 落一份，网关「点历史看详情」用
-    # 文件名用 ts 前缀（精度到秒，与 rec.ts 对得上）；留 30 份
-    rdir = pathlib.Path(os.path.expanduser("~/.agent-reach/rounds"))
+    # 文件名用 ts 前缀（精度到秒，与 rec.ts 对得上）；同秒并发用 -2/-3 后缀，别覆盖
+    rdir = hist.parent / "rounds"
     rdir.mkdir(parents=True, exist_ok=True)
     stamp = rec["ts"].replace("-", "").replace(":", "").replace("T", "-").split("+")[0]
-    (rdir / f"{stamp}.md").write_text("".join(_OUT), encoding="utf-8")
+    for _i in range(1, 1000):
+        cand = rdir / (f"{stamp}.md" if _i == 1 else f"{stamp}-{_i}.md")
+        try:
+            with cand.open("x", encoding="utf-8") as _fh:
+                _fh.write("".join(_OUT))
+            break
+        except FileExistsError:
+            continue
     olds = sorted(rdir.glob("*.md"))
     for o in olds[:-30]:
         o.unlink(missing_ok=True)
