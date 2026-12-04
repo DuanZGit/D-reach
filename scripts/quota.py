@@ -222,6 +222,11 @@ def _budget(d):
             if st == "ok" and name == "firecrawl":
                 out += (f"\n  {name}: 剩余 {v.get('remaining')}/{v.get('total')} credits"
                         f"，账期至 {str(v.get('period_end'))[:10]}")
+            elif st == "ok" and name == "brightdata":
+                _note = v.get("unit_note") or ""
+                out += (f"\n  {name}: 剩余 {v.get('remaining')}/{v.get('total')} credits"
+                        f"，账期至 {str(v.get('period_end'))[:10]}"
+                        + (f"（{_note.split('；')[0]}）" if _note else ""))
             elif st == "ok" and name == "tinyfish":
                 out += f"\n  {name}: 钱包 {v.get('balance')} {v.get('currency')}"
             elif st == "ok":

@@ -31,3 +31,4 @@ secrets.enc
 
 # Local dev link for module resolution during tests
 node_modules/
+.npm-build/
