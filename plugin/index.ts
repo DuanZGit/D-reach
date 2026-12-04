@@ -24,6 +24,8 @@ import { promisify } from "node:util";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { registerPwaTools } from "./pwa.ts";
+
 const run = promisify(execFile);
 // 脚本目录解析：先用扩展自身 scripts/（内为指向 skill 的软链，一处真源），
 // 再回退到历史路径 ~/.agents/skills/d-reach。写死单一历史路径会在
@@ -2553,6 +2555,8 @@ export default function dReachExtension(pi: ExtensionAPI) {
   pi.registerTool(quotaTool);
   pi.registerTool(socialTool);
   pi.registerTool(decideTool);
+  // 融合层（pwa.ts）：d_reach_check / d_reach_video；GitHub 与视频分流入口为 routeSpecialUrl
+  registerPwaTools(pi, fetchUrl);
 
   const runCommand = async (args: string, ctx: any, profile: Profile) => {
     const query = args.trim();
