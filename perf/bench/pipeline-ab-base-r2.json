@@ -1,0 +1,111 @@
+{
+ "started": "2026-12-06 02:03:21",
+ "label": "base-r2",
+ "runs_count": 10,
+ "query": "react performance optimization",
+ "channels": "hn,se,gh,anysearch",
+ "summary": {
+  "allowlist_ms": {
+   "p50": 46.9,
+   "p75": 58.6,
+   "p95": 74.2,
+   "min": 39.9,
+   "max": 81.3
+  },
+  "fanout_ms": {
+   "p50": 354.9,
+   "p75": 391.7,
+   "p95": 469.1,
+   "min": 292.1,
+   "max": 509.6
+  },
+  "total_ms": {
+   "p50": 401.7,
+   "p75": 446.9,
+   "p95": 523.0,
+   "min": 352.5,
+   "max": 575.0
+  }
+ },
+ "deterministic_counts": {
+  "allowlist": {
+   "execve_total": 4,
+   "python3_execve": 1,
+   "route_config_execve": 1,
+   "curl_execve": 0,
+   "rc": 0
+  },
+  "fanout": {
+   "execve_total": 49,
+   "python3_execve": 9,
+   "route_config_execve": 2,
+   "curl_execve": 10,
+   "rc": 0
+  },
+  "combined_execve": 53,
+  "combined_python3_execve": 10,
+  "combined_route_config_execve": 3
+ },
+ "runs": [
+  {
+   "run": 1,
+   "allowlist_ms": 81.35,
+   "fanout_ms": 292.05,
+   "total_ms": 373.4
+  },
+  {
+   "run": 2,
+   "allowlist_ms": 45.46,
+   "fanout_ms": 307.02,
+   "total_ms": 352.48
+  },
+  {
+   "run": 3,
+   "allowlist_ms": 48.32,
+   "fanout_ms": 356.81,
+   "total_ms": 405.13
+  },
+  {
+   "run": 4,
+   "allowlist_ms": 40.11,
+   "fanout_ms": 323.94,
+   "total_ms": 364.05
+  },
+  {
+   "run": 5,
+   "allowlist_ms": 40.29,
+   "fanout_ms": 326.58,
+   "total_ms": 366.87
+  },
+  {
+   "run": 6,
+   "allowlist_ms": 53.54,
+   "fanout_ms": 398.08,
+   "total_ms": 451.62
+  },
+  {
+   "run": 7,
+   "allowlist_ms": 65.38,
+   "fanout_ms": 509.61,
+   "total_ms": 574.99
+  },
+  {
+   "run": 8,
+   "allowlist_ms": 60.27,
+   "fanout_ms": 372.39,
+   "total_ms": 432.66
+  },
+  {
+   "run": 9,
+   "allowlist_ms": 45.19,
+   "fanout_ms": 353.0,
+   "total_ms": 398.19
+  },
+  {
+   "run": 10,
+   "allowlist_ms": 39.86,
+   "fanout_ms": 419.65,
+   "total_ms": 459.51
+  }
+ ]
+}

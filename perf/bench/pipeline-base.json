@@ -1,0 +1,108 @@
+{
+  "started": "2026-12-06 00:02:15",
+  "runs_count": 10,
+  "summary": {
+    "allowlist_ms": {
+      "p50": 67.78,
+      "p75": 71.0,
+      "p95": 82.01,
+      "min": 48.76,
+      "max": 89.72
+    },
+    "fanout_ms": {
+      "p50": 603.87,
+      "p75": 635.1,
+      "p95": 664.4,
+      "min": 518.87,
+      "max": 684.72
+    },
+    "total_ms": {
+      "p50": 674.16,
+      "p75": 700.39,
+      "p95": 731.59,
+      "min": 572.17,
+      "max": 733.48
+    }
+  },
+  "deterministic_counts": {
+    "allowlist": {
+      "rc": 0,
+      "execve_total": 4,
+      "python3_execve": 1,
+      "route_config_execve": 1,
+      "curl_execve": 0
+    },
+    "fanout": {
+      "rc": 0,
+      "execve_total": 46,
+      "python3_execve": 16,
+      "route_config_execve": 1,
+      "curl_execve": 3
+    },
+    "combined_execve": 50,
+    "combined_python3_execve": 17,
+    "combined_route_config_execve": 2
+  },
+  "runs": [
+    {
+      "run": 1,
+      "allowlist_ms": 71.44,
+      "fanout_ms": 611.2,
+      "total_ms": 682.64
+    },
+    {
+      "run": 2,
+      "allowlist_ms": 53.01,
+      "fanout_ms": 626.18,
+      "total_ms": 679.19
+    },
+    {
+      "run": 3,
+      "allowlist_ms": 53.3,
+      "fanout_ms": 518.87,
+      "total_ms": 572.17
+    },
+    {
+      "run": 4,
+      "allowlist_ms": 89.72,
+      "fanout_ms": 639.57,
+      "total_ms": 729.28
+    },
+    {
+      "run": 5,
+      "allowlist_ms": 48.76,
+      "fanout_ms": 684.72,
+      "total_ms": 733.48
+    },
+    {
+      "run": 6,
+      "allowlist_ms": 55.85,
+      "fanout_ms": 585.29,
+      "total_ms": 641.15
+    },
+    {
+      "run": 7,
+      "allowlist_ms": 69.67,
+      "fanout_ms": 593.7,
+      "total_ms": 663.37
+    },
+    {
+      "run": 8,
+      "allowlist_ms": 72.58,
+      "fanout_ms": 596.54,
+      "total_ms": 669.12
+    },
+    {
+      "run": 9,
+      "allowlist_ms": 68.23,
+      "fanout_ms": 638.08,
+      "total_ms": 706.31
+    },
+    {
+      "run": 10,
+      "allowlist_ms": 67.32,
+      "fanout_ms": 553.69,
+      "total_ms": 621.01
+    }
+  ]
+}

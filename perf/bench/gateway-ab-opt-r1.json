@@ -1,0 +1,152 @@
+{
+ "started": "2026-12-06 02:04:52",
+ "label": "opt-r1",
+ "runs_count": 15,
+ "cold_start": false,
+ "summary": {
+  "state_ms": {
+   "p50": 2.0,
+   "p75": 3.1,
+   "p95": 5.0,
+   "min": 1.3,
+   "max": 5.5
+  },
+  "index_ms": {
+   "p50": 1.4,
+   "p75": 2.1,
+   "p95": 3.5,
+   "min": 0.9,
+   "max": 3.5
+  },
+  "total_ms": {
+   "p50": 4.4,
+   "p75": 5.5,
+   "p95": 6.6,
+   "min": 2.6,
+   "max": 6.9
+  },
+  "state_bytes_p75": 8567.0
+ },
+ "runs": [
+  {
+   "run": 1,
+   "state_ms": 1.6,
+   "state_bytes": 8567,
+   "index_ms": 1.11,
+   "index_bytes": 35321,
+   "total_ms": 2.72
+  },
+  {
+   "run": 2,
+   "state_ms": 1.63,
+   "state_bytes": 8567,
+   "index_ms": 3.43,
+   "index_bytes": 35321,
+   "total_ms": 5.08
+  },
+  {
+   "run": 3,
+   "state_ms": 3.41,
+   "state_bytes": 8567,
+   "index_ms": 2.41,
+   "index_bytes": 35321,
+   "total_ms": 5.84
+  },
+  {
+   "run": 4,
+   "state_ms": 1.34,
+   "state_bytes": 8567,
+   "index_ms": 1.2,
+   "index_bytes": 35321,
+   "total_ms": 2.56
+  },
+  {
+   "run": 5,
+   "state_ms": 3.91,
+   "state_bytes": 8567,
+   "index_ms": 1.42,
+   "index_bytes": 35321,
+   "total_ms": 5.35
+  },
+  {
+   "run": 6,
+   "state_ms": 4.73,
+   "state_bytes": 8567,
+   "index_ms": 1.71,
+   "index_bytes": 35321,
+   "total_ms": 6.46
+  },
+  {
+   "run": 7,
+   "state_ms": 2.08,
+   "state_bytes": 8567,
+   "index_ms": 1.38,
+   "index_bytes": 35321,
+   "total_ms": 3.49
+  },
+  {
+   "run": 8,
+   "state_ms": 1.87,
+   "state_bytes": 8567,
+   "index_ms": 2.53,
+   "index_bytes": 35321,
+   "total_ms": 4.43
+  },
+  {
+   "run": 9,
+   "state_ms": 2.01,
+   "state_bytes": 8567,
+   "index_ms": 1.18,
+   "index_bytes": 35321,
+   "total_ms": 3.22
+  },
+  {
+   "run": 10,
+   "state_ms": 2.14,
+   "state_bytes": 8567,
+   "index_ms": 3.54,
+   "index_bytes": 35321,
+   "total_ms": 5.71
+  },
+  {
+   "run": 11,
+   "state_ms": 1.84,
+   "state_bytes": 8567,
+   "index_ms": 1.04,
+   "index_bytes": 35321,
+   "total_ms": 2.9
+  },
+  {
+   "run": 12,
+   "state_ms": 1.9,
+   "state_bytes": 8567,
+   "index_ms": 1.22,
+   "index_bytes": 35321,
+   "total_ms": 3.14
+  },
+  {
+   "run": 13,
+   "state_ms": 2.85,
+   "state_bytes": 8567,
+   "index_ms": 1.82,
+   "index_bytes": 35321,
+   "total_ms": 4.7
+  },
+  {
+   "run": 14,
+   "state_ms": 1.82,
+   "state_bytes": 8567,
+   "index_ms": 0.94,
+   "index_bytes": 35321,
+   "total_ms": 2.78
+  },
+  {
+   "run": 15,
+   "state_ms": 5.53,
+   "state_bytes": 8567,
+   "index_ms": 1.33,
+   "index_bytes": 35321,
+   "total_ms": 6.89
+  }
+ ]
+}

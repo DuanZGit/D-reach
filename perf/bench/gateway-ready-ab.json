@@ -1,0 +1,635 @@
+{
+ "started": "2026-12-06 02:06:21",
+ "finished": "2026-12-06 02:06:39",
+ "config": {
+  "runs": 10,
+  "profile": "fast4g",
+  "cpu": 1,
+  "width": 1440,
+  "height": 900,
+  "ready": "document.querySelector(\"#q\")?.offsetParent !== null && document.querySelectorAll(\"#accts li\").length > 0",
+  "type_check": "#q"
+ },
+ "paired": true,
+ "results": {
+  "A": {
+   "url": "http://127.0.0.1:3441/",
+   "summary": {
+    "n": 10,
+    "n_ok": 10,
+    "ready": {
+     "p50": 209.2,
+     "p75": 223.8,
+     "p95": 267.9
+    },
+    "lcp": {
+     "p50": 236.0,
+     "p75": 244.0,
+     "p95": 293.0
+    },
+    "fcp": {
+     "p50": 118.0,
+     "p75": 131.0,
+     "p95": 227.6
+    },
+    "dcl": {
+     "p50": 104.4,
+     "p75": 107.6,
+     "p95": 122.5
+    },
+    "load": {
+     "p50": 104.5,
+     "p75": 107.7,
+     "p95": 200.0
+    },
+    "longtask": {
+     "p50": 0.0,
+     "p75": 0.0,
+     "p95": 82.0
+    },
+    "requests": {
+     "p50": 3.0,
+     "p75": 3.0,
+     "p95": 3.0
+    },
+    "bytes_total": {
+     "p50": 44801.0,
+     "p75": 44801.0,
+     "p95": 44801.0
+    }
+   },
+   "runs": [
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 298.40000009536743,
+     "lcp": 320,
+     "longtask": 149,
+     "fcp": 296,
+     "dcl": 123.20000004768372,
+     "load": 264,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 209
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 149
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 219.09999990463257,
+     "lcp": 244,
+     "longtask": 0,
+     "fcp": 132,
+     "dcl": 108,
+     "load": 108.09999990463257,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 199
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 134
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 222.70000004768372,
+     "lcp": 244,
+     "longtask": 0,
+     "fcp": 124,
+     "dcl": 104.79999995231628,
+     "load": 104.90000009536743,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 209
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 127
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 224.20000004768372,
+     "lcp": 244,
+     "longtask": 0,
+     "fcp": 144,
+     "dcl": 99,
+     "load": 99.10000014305115,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 208
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 125
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 199.29999995231628,
+     "lcp": 220,
+     "longtask": 0,
+     "fcp": 92,
+     "dcl": 96.29999995231628,
+     "load": 103,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 184
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 121
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 198.70000004768372,
+     "lcp": 228,
+     "longtask": 0,
+     "fcp": 100,
+     "dcl": 99,
+     "load": 99.10000014305115,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 185
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 124
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 196.90000009536743,
+     "lcp": 212,
+     "longtask": 0,
+     "fcp": 88,
+     "dcl": 106.5,
+     "load": 106.70000004768372,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 184
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 133
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 180.20000004768372,
+     "lcp": 196,
+     "longtask": 0,
+     "fcp": 112,
+     "dcl": 95.89999985694885,
+     "load": 95.89999985694885,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 169
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 121
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 190.79999995231628,
+     "lcp": 212,
+     "longtask": 0,
+     "fcp": 128,
+     "dcl": 103.90000009536743,
+     "load": 104,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 179
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 134
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3441/",
+     "ok": true,
+     "type_check": true,
+     "ready": 230.60000014305115,
+     "lcp": 260,
+     "longtask": 0,
+     "fcp": 100,
+     "dcl": 121.60000014305115,
+     "load": 121.70000004768372,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3441/api/state",
+       "responseEnd": 214
+      },
+      {
+       "name": "http://127.0.0.1:3441/api/history",
+       "responseEnd": 145
+      }
+     ]
+    }
+   ]
+  },
+  "B": {
+   "url": "http://127.0.0.1:3442/",
+   "summary": {
+    "n": 10,
+    "n_ok": 10,
+    "ready": {
+     "p50": 162.8,
+     "p75": 174.7,
+     "p95": 192.1
+    },
+    "lcp": {
+     "p50": 184.0,
+     "p75": 206.0,
+     "p95": 220.0
+    },
+    "fcp": {
+     "p50": 118.0,
+     "p75": 134.0,
+     "p95": 151.0
+    },
+    "dcl": {
+     "p50": 105.5,
+     "p75": 121.9,
+     "p95": 138.0
+    },
+    "load": {
+     "p50": 105.6,
+     "p75": 123.8,
+     "p95": 138.1
+    },
+    "longtask": {
+     "p50": 0.0,
+     "p75": 0.0,
+     "p95": 32.5
+    },
+    "requests": {
+     "p50": 3.0,
+     "p75": 3.0,
+     "p95": 3.0
+    },
+    "bytes_total": {
+     "p50": 44801.0,
+     "p75": 44801.0,
+     "p95": 44801.0
+    }
+   },
+   "runs": [
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 162.30000019073486,
+     "lcp": 200,
+     "longtask": 0,
+     "fcp": 116,
+     "dcl": 103.30000019073486,
+     "load": 103.5,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 142
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 131
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 163.20000004768372,
+     "lcp": 184,
+     "longtask": 0,
+     "fcp": 136,
+     "dcl": 106.5,
+     "load": 106.59999990463257,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 148
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 136
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 177.90000009536743,
+     "lcp": 208,
+     "longtask": 0,
+     "fcp": 128,
+     "dcl": 117,
+     "load": 123.90000009536743,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 157
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 144
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 153.60000014305115,
+     "lcp": 172,
+     "longtask": 0,
+     "fcp": 108,
+     "dcl": 101.20000004768372,
+     "load": 101.40000009536743,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 143
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 129
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 145.60000014305115,
+     "lcp": 168,
+     "longtask": 0,
+     "fcp": 100,
+     "dcl": 95.20000004768372,
+     "load": 95.29999995231628,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 135
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 122
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 152.39999985694885,
+     "lcp": 168,
+     "longtask": 0,
+     "fcp": 116,
+     "dcl": 123.5,
+     "load": 123.59999990463257,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 139
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 126
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 196.79999995231628,
+     "lcp": 220,
+     "longtask": 59,
+     "fcp": 160,
+     "dcl": 143.40000009536743,
+     "load": 143.5,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 186
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 171
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 165.09999990463257,
+     "lcp": 184,
+     "longtask": 0,
+     "fcp": 84,
+     "dcl": 99.89999985694885,
+     "load": 100,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 141
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 132
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 186.39999985694885,
+     "lcp": 220,
+     "longtask": 0,
+     "fcp": 140,
+     "dcl": 131.29999995231628,
+     "load": 131.59999990463257,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 172
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 158
+      }
+     ]
+    },
+    {
+     "url": "http://127.0.0.1:3442/",
+     "ok": true,
+     "type_check": true,
+     "ready": 161.09999990463257,
+     "lcp": 180,
+     "longtask": 0,
+     "fcp": 120,
+     "dcl": 104.5,
+     "load": 104.59999990463257,
+     "requests": 3,
+     "bytes_total": 44801,
+     "bytes_by_type": {
+      "fetch": 9180
+     },
+     "slowest": [
+      {
+       "name": "http://127.0.0.1:3442/api/state",
+       "responseEnd": 147
+      },
+      {
+       "name": "http://127.0.0.1:3442/api/history",
+       "responseEnd": 133
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "ready_p75_reduction": 0.2194
+}
