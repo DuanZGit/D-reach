@@ -39,7 +39,7 @@
 ### `fcdev` Firecrawl Developer Index · 编程一手源
 - **擅长**：**官方文档、API 参数、GitHub README、issue**。7000 万+ 编程文档索引，查「某个 API 怎么调」「某个库的参数」最准。
 - **不擅长**：非技术话题完全无用；中文文档覆盖少。
-- **代价**：有 Firecrawl key 就消耗 credits（1 次/查询）；没 key 落 keyless 免费档，但那是 **IP 级额度**，耗尽后 429 要等十几小时（实测 `retry_after_seconds: 40699`）——所以有 key 时优先走 key。
+- **代价**：没 key 走 keyless 免费档（IP 级额度，耗尽后 429 要等十几小时，实测 `retry_after_seconds: 40699`）；有 key 时优先走 key，请求前过 `gate firecrawl`、成功后记 1 credit（受 firecrawl 月度额度闸门）。
 - **别用它做**：问旅行、问产品评测、问新闻。
 
 ### `se` StackExchange · 报错排障
@@ -119,10 +119,11 @@
 - **代价**：0（不记账）。
 - **别用它做**：需要精确控制检索域的场景（它不接受 includeDomains 类参数）。
 
-### `youcom` You.com 免 key MCP · 快搜
-- **擅长**：官方定价页明写「No API key, no account, no credit card」，走 `https://api.you.com/mcp?profile=free` 的 `you-search`。官方称 p50 0.4s（实测 2.2s），结果带 `page_age` 日期和 `contents.highlights` 整段摘录，中文实测质量高（门票类问题直接给出各景点票价）。
-- **不擅长**：免费档每天 100 次；该网关会 **403 掉 `Python-urllib` 默认 UA**（`scripts/mcp_call.py` 里已固定 `d-reach/1.0`）。
-- **代价**：0（不记账）。要超过 100 次/天得上 key，Standard $5/1k。
+### `youcom` You.com 搜索 · 按需快搜
+- **擅长**：官方定价页明写「No API key, no account, no credit card」，免 Key 档走 `https://api.you.com/mcp?profile=free` 的 `you-search`。官方称 p50 0.4s（实测 2.2s），结果带 `page_age` 日期和 `contents.highlights` 整段摘录，中文实测质量高（门票类问题直接给出各景点票价）。
+- **不擅长**：免 Key 免费档每天 100 次；该网关会 **403 掉 `Python-urllib` 默认 UA**（`scripts/mcp_call.py` 里已固定 `d-reach/1.0`）。
+- **代价**：免 Key 档 0（不记账，受免 Key 100 次/天限制）。配 `YOU_API_KEY` 时走官方 REST，按次计费（Standard $5/1k），请求前过 `gate youcom` 的 100 次/天闸门、成功后记一次账；**有付费 key 时不做中英双查**（只打一版，避免一轮扣两次）。
+- **别用它做**：一天超过 100 次的批量检索；也不要当默认底座（已从 `AUTO_BASE` 移除，只在模型点名时跑）。
 - **别用它做**：一天超过 100 次的批量检索。
 
 ### `anysearch` AnySearch · 垂直专库

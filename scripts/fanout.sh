@@ -91,11 +91,24 @@ _TBS=""
 case "$RECENCY" in
   day) _TBS=qdr:d ;; week) _TBS=qdr:w ;; month) _TBS=qdr:m ;; year) _TBS=qdr:y ;;
 esac
-# include/exclude 域名列表（JSON 数组）：本地过滤与 Tavily/Exa 原生参数共用同一份解析。
-_DOM_JSON=$(python3 - "$DOMAINS" <<'PYDOM'
-import json, sys
+export D_REACH_RECENCY="$RECENCY" D_REACH_DOMAINS="$DOMAINS" D_REACH_TBS="$_TBS"
+
+# 启动期一次性算完 5 件小事（原来各起一个 python3，每个 ~20–40ms）：
+#   ① include/exclude 域名 JSON ② CJK 检测 ③ 路由默认清单（route_config.load_data）
+#   ④ 健康挂起清单 ⑤ 导出给子进程的域名过滤环境变量
+# 合并成一个 python3 后 eval 回 bash；路由配置错误仍按原样 exit 2。
+HEALTH="${D_REACH_HEALTH:-$HOME/.agent-reach/channels.json}"
+_PRELUDE=$(python3 - "$DIR" "$0" "$DEFAULTS_FILE" "$BASE_CHANNELS" "$DEEP_CHANNELS" "$DOMAINS" "$ENQ" "$HEALTH" <<'PYPRELUDE'
+import json, re, shlex, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+DIR, SCRIPT, DEFAULTS, BASE, DEEP, DOMAINS, ENQ, HEALTH = sys.argv[1:9]
+sys.path.insert(0, DIR)
+import route_config
+
 inc, exc = [], []
-for raw in (sys.argv[1] or "").split(","):
+for raw in (DOMAINS or "").split(","):
     d = raw.strip().lower()
     if not d:
         continue
@@ -106,19 +119,47 @@ for raw in (sys.argv[1] or "").split(","):
     if not d:
         continue
     (exc if neg else inc).append(d)
-print(json.dumps([inc, exc]))
-PYDOM
-) || _DOM_JSON='[[],[]]'
-_INC_JSON=$(python3 -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1])[0]))' "$_DOM_JSON" 2>/dev/null || echo '[]')
-_EXC_JSON=$(python3 -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1])[1]))' "$_DOM_JSON" 2>/dev/null || echo '[]')
-export D_REACH_RECENCY="$RECENCY" D_REACH_DOMAINS="$DOMAINS" D_REACH_TBS="$_TBS"
-export D_REACH_INC_JSON="$_INC_JSON" D_REACH_EXC_JSON="$_EXC_JSON"
 
-DEFAULT_LISTS=$(python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
-  --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format lists) \
-  || { echo "[fanout] 路由配置加载失败（原因见上一条）；配置文件：$DEFAULTS_FILE" >&2; exit 2; }
-DEFAULT_LISTS_BASE="${DEFAULT_LISTS%%|*}"
-DEFAULT_LISTS_DEEP="${DEFAULT_LISTS#*|}"
+cjk = "1" if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]", ENQ or "") else "0"
+
+bad = []
+try:
+    health_data = json.load(open(HEALTH, encoding="utf-8"))
+except Exception:
+    health_data = {}
+now = datetime.now(timezone.utc)
+for key, val in (health_data or {}).items():
+    if not isinstance(val, dict):
+        continue
+    until = val.get("suspend_until")
+    if not until:
+        continue                      # 没有到期时间 = 该放行一次，让 mark 补上退避
+    try:
+        if datetime.fromisoformat(until) > now:
+            bad.append(key)           # 还在挂起期内
+    except Exception:
+        continue                      # 时间戳坏了也放行，别把通道永久判死
+
+try:
+    data = route_config.load_data(Path(SCRIPT), Path(DEFAULTS), BASE, DEEP)
+except Exception as err:
+    prefix = "route-registry: " if isinstance(err, route_config.RegistryError) else "defaults: "
+    print(prefix + str(err), file=sys.stderr)
+    raise SystemExit(2)
+if data["defaults_error"]:
+    print(data["defaults_error"], file=sys.stderr)
+    raise SystemExit(2)
+
+print("D_REACH_INC_JSON=" + shlex.quote(json.dumps(inc)))
+print("D_REACH_EXC_JSON=" + shlex.quote(json.dumps(exc)))
+print("ENCJK=" + shlex.quote(cjk))
+print("HEALTH_BAD=" + shlex.quote(" ".join(bad)))
+print("DEFAULT_LISTS_BASE=" + shlex.quote(",".join(data["enabledByDefault"])))
+print("DEFAULT_LISTS_DEEP=" + shlex.quote(",".join(data["enabledForDeep"])))
+PYPRELUDE
+) || { echo "[fanout] 路由配置加载失败（原因见上一条）；配置文件：$DEFAULTS_FILE" >&2; exit 2; }
+eval "$_PRELUDE"
+export D_REACH_INC_JSON D_REACH_EXC_JSON
 
 # --on 是本轮白名单；未知项剔除，若没有有效项则报错，避免意外跑全量。
 if [ "$ON_SET" = "1" ]; then
@@ -161,44 +202,31 @@ fi
 
 # CJK 检测：Crossref / OpenAlex 对中文 query 相关性差（c2 实测：中文 query 返回「水质监测站 /
 # 变电站 / 暖通」这类匹配到"配置/安装"字样的噪声）→ 中文 query 时自动跳过 Crossref
-CJK=$(python3 -c 'import sys,re;print("1" if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]",sys.argv[1]) else "0")' "$Q" 2>/dev/null || echo 0)
 # 英文通道真正吃的是 ENQ：只有拿不到英文版（ENQ 仍含中文）时才跳过只认英文的站
-ENCJK=$(python3 -c 'import sys,re;print("1" if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]",sys.argv[1]) else "0")' "$ENQ" 2>/dev/null || echo 0)
+# ENCJK 在启动期的 python prelude 里已算好，这里不再另起进程。
 # 双语：中英两版检索词不同 → 通用网页通道各查一遍（结果合并时标「中/英」）
 DUAL=0; [ "$ZHQ" != "$ENQ" ] && DUAL=1
 BILINGUAL=" tf serper tavily parallel youcom anysearch fcs brave exa langsearch "
+# You.com 配了付费 key 时按次计费（$5/1K）→ 只打一版，不做中英双查，避免一轮扣两次。
+# 只有本轮真的会跑到 youcom 时才探 key，不给其他检索白加一次 load_key。
+if [ "$DUAL" = "1" ]; then
+  _youcom_active=0
+  if [ "$ON_SET" = "1" ]; then
+    case ",$ON," in *",youcom,"*) _youcom_active=1 ;; esac
+  else
+    case ",$DEFAULT_LISTS_BASE," in *",youcom,"*) _youcom_active=1 ;; esac
+  fi
+  if [ "$_youcom_active" = "1" ] && sh "$DIR/load_key.sh" YOU_API_KEY https://you.com/platform >/dev/null 2>&1; then
+    BILINGUAL="${BILINGUAL/ youcom / }"
+  fi
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 # 被插件中止时：GNU timeout 默认另起进程组，已统一加 --foreground 留在本组，插件杀整组即可带走
-trap 'kill $(jobs -p) 2>/dev/null; exit 143' TERM INT
+trap 'pids=$(jobs -p); [ -n "$pids" ] && kill $pids 2>/dev/null || true; exit 143' TERM INT
 mkdir -p "$TMP/zh" "$TMP/en"
-HEALTH="${D_REACH_HEALTH:-$HOME/.agent-reach/channels.json}"
-HEALTH_BAD=$(python3 - "$HEALTH" <<'PY' 2>/dev/null
-import json, sys
-from datetime import datetime, timezone
-bad = []
-try:
-    h = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    h = {}
-now = datetime.now(timezone.utc)
-for k, v in h.items():
-    if not isinstance(v, dict):
-        continue
-    until = v.get("suspend_until")
-    if not until:
-        continue                      # 没有到期时间 = 该放行一次，让 mark 补上退避
-    # 挂起现在按「失败性质」写：确定性结论（要登录/限流）首败就挂，
-    # 自愈类连败 3 次才挂 —— 所以这里只看有没有未到期的挂起，不再看连败次数。
-    try:
-        if datetime.fromisoformat(until) > now:
-            bad.append(k)             # 还在挂起期内
-    except Exception:
-        continue                      # 时间戳坏了也放行，别把通道永久判死
-print(" ".join(bad))
-PY
-)
+# HEALTH / HEALTH_BAD 已由上面的启动期 python prelude 统一算好（挂起只看未到期项）。
 
 # ---------- 记账闸门（两段式）----------
 # gate 只 check 不扣；请求成功后才 charge 真扣（失败由调用方 refund 或干脆不扣）。
@@ -221,6 +249,11 @@ gate() {
     # Serper = Google 结果，2,500 次一次性赠送（不是每月重置），之后 $1/1000
     # 实测 1.85s 回 5 条，比 BrightData 快 5 倍、便宜得多 → 本地生活/电商首选
     SP_KEY=$(sh "$DIR/load_key.sh" SERPER_API_KEY https://serper.dev 2>/dev/null) || { echo "key" > "$TMP/skip.$svc"; return 1; }
+  elif [ "$svc" = "firecrawl" ]; then
+    # f_fcdev 已在同一 shell 里取过 key（_fck）时直接复用，不重复 fork load_key
+    if [ -z "${_fck:-}" ]; then
+      _fck=$(sh "$DIR/load_key.sh" FIRECRAWL_API_KEY https://firecrawl.dev 2>/dev/null) || { echo "key" > "$TMP/skip.$svc"; return 1; }
+    fi
   elif [ "$svc" = "firecrawl_search" ]; then
     # Firecrawl v2 Search uses the same key; f_fcs passes an estimated credit cost to this gate.
     FC_KEY=$(sh "$DIR/load_key.sh" FIRECRAWL_API_KEY https://firecrawl.dev 2>/dev/null) || { echo "key" > "$TMP/skip.$svc"; return 1; }
@@ -251,7 +284,7 @@ want() {
 }
 
 # ---------- 免费免 Key 通道 ----------
-f_gh() {     # GitHub 仓库搜索（免 key，10 次/分钟）
+f_gh() {     # GitHub 仓库搜索（免 key 10 次/分钟；有 GITHUB_TOKEN 30 次/分钟）
   # GitHub 只认英文且整句是 AND 匹配：「Home Assistant 3D floorplan dashboard card github」
   # 整句传过去 total_count=0。所以抽 ASCII 词、剔掉 github/the/for 这类噪声、取前 4 个。
   GQ=$(echo "$ENQ" | grep -oE '[A-Za-z0-9][A-Za-z0-9._+-]*' \
@@ -260,29 +293,48 @@ f_gh() {     # GitHub 仓库搜索（免 key，10 次/分钟）
   # 抽不出英文词不是失败（中文 query 很正常）——写 skip 而不是空结果，
   # 否则每轮都会显示「GitHub：0 命中」并计入「1 路 0 命中」，看着像通道坏了。
   [ -z "$GQ" ] && { echo "no-english" > "$TMP/skip.gh"; return; }
+  _ght=$(sh "$DIR/load_key.sh" GITHUB_TOKEN https://github.com/settings/tokens 2>/dev/null) || _ght=""
+  local _gh_auth=()
+  [ -n "$_ght" ] && _gh_auth=(-H "Authorization: Bearer $_ght")
   curl -s --max-time 12 -G "https://api.github.com/search/repositories" \
-    -H "Accept: application/vnd.github+json" \
+    -H "Accept: application/vnd.github+json" ${_gh_auth[@]+"${_gh_auth[@]}"} \
     --data-urlencode "q=$GQ" --data-urlencode "sort=stars" \
     --data-urlencode "order=desc" --data-urlencode "per_page=5" \
     -o "$TMP/gh.json" -w '%{http_code}' > "$TMP/gh.http" 2>/dev/null
+  if [ "$(cat "$TMP/gh.http" 2>/dev/null)" = "403" ]; then
+    if [ -z "$_ght" ] || grep -qiE "rate limit|secondary rate|abuse" "$TMP/gh.json" 2>/dev/null; then
+      echo "ratelimit" > "$TMP/gh.cls"
+    fi
+  fi
 }
 
 # 登录态社交通道按平台使用独立冷却；冷却期内跳过，减少连续请求触发风控。
 social_gate() {   # $1=平台 $2=冷却秒数；0=放行，1=冷却中（stdout 给剩余分钟）
-  python3 - "$HOME/.agent-reach/social-last.json" "$1" "$2" <<'PY'
-import json, os, sys, time
-f, p, cd = sys.argv[1], sys.argv[2], int(sys.argv[3])
-try:
-    d = json.load(open(f))
-except Exception:
-    d = {}
-left = cd - (time.time() - d.get(p, 0))
-if left > 0:
-    print(int(left // 60) + 1)
-    sys.exit(1)
-d[p] = int(time.time())
-os.makedirs(os.path.dirname(f), exist_ok=True)
-json.dump(d, open(f, "w"))
+  python3 - "${D_REACH_SOCIAL_LAST:-$HOME/.agent-reach/social-last.json}" "$1" "$2" <<'PY'
+import fcntl, json, os, pathlib, sys, time
+f = pathlib.Path(sys.argv[1])
+p, cd = sys.argv[2], int(sys.argv[3])
+f.parent.mkdir(parents=True, exist_ok=True)
+lock_path = f.with_name(f.name + ".lock")
+with open(lock_path, "a+") as lh:
+    fcntl.flock(lh, fcntl.LOCK_EX)
+    try:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                d = {}
+        except Exception:
+            d = {}
+        left = cd - (time.time() - d.get(p, 0))
+        if left > 0:
+            print(int(left // 60) + 1)
+            sys.exit(1)
+        d[p] = int(time.time())
+        tmp = f.with_name(f"{f.name}.tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(d), encoding="utf-8")
+        tmp.replace(f)
+    finally:
+        fcntl.flock(lh, fcntl.LOCK_UN)
 PY
 }
 
@@ -290,14 +342,28 @@ run_command_with_timeout() {
   local seconds="$1" output="$2" error="$3"
   shift 3
   python3 -c '
-import subprocess, sys
+import os, signal, subprocess, sys
 seconds, output, error = float(sys.argv[1]), sys.argv[2], sys.argv[3]
 with open(output, "wb") as out, open(error, "wb") as err:
+    proc = subprocess.Popen(sys.argv[4:], stdout=out, stderr=err, start_new_session=True)
+    def _stop(signum, _frame):
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except Exception:
+            proc.terminate()
+        sys.exit(128 + signum)
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     try:
-        result = subprocess.run(sys.argv[4:], stdout=out, stderr=err, timeout=seconds)
+        rc = proc.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            proc.kill()
+        proc.wait()
         sys.exit(124)
-sys.exit(result.returncode)
+    sys.exit(rc)
 ' "$seconds" "$output" "$error" "$@"
 }
 
@@ -404,6 +470,7 @@ f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
   # 没 key 才落 keyless 免费档，仍能跑但随时可能被限
   _fck=$(sh "$DIR/load_key.sh" FIRECRAWL_API_KEY https://firecrawl.dev 2>/dev/null) || _fck=""
   if [ -n "$_fck" ]; then
+    gate firecrawl || return 0
     curl -s --max-time 18 -G "https://api.firecrawl.dev/v2/search/developer" -H "Authorization: Bearer $_fck" \
       --data-urlencode "query=$ENQ" --data-urlencode "k=5" -o "$TMP/fcdev.json" -w '%{http_code}' > "$TMP/fcdev.http" 2>/dev/null
     [ "$(cat "$TMP/fcdev.http" 2>/dev/null)" = "200" ] && charge firecrawl
@@ -414,7 +481,7 @@ f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
 }
 f_qianfan() { # 百度千帆：生成式综合答案（非来源链接！）
   [ -f "$BAIDU/smart_search.py" ] || { echo "not-configured" > "$TMP/skip.qianfan"; echo "千帆配套技能未安装；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"; return 0; }
-  run_command_with_timeout 50 "$TMP/qianfan.raw" "$TMP/qianfan.err" \
+  run_command_with_timeout 30 "$TMP/qianfan.raw" "$TMP/qianfan.err" \
     python3 "$BAIDU/smart_search.py" search "$ZHQ"
   _qrc=$?
   sed -e '/^--- 配额状态 ---/,$d' -e '/^\[调度\]/d' "$TMP/qianfan.raw" > "$TMP/qianfan.txt" 2>/dev/null
@@ -457,20 +524,24 @@ PYQ
 
 f_tf() {   # TinyFish Search（官方 hosted MCP，$0/次；JSON-RPC tools/call search）
   gate tinyfish || return 0
-  TF_KEY="$TF_KEY" python3 - "$ENQ" > "$TMP/tf.json" 2>"$TMP/tf.err" <<'PYEOF'
-import json, os, sys, urllib.request
+  TF_KEY="$TF_KEY" timeout --foreground 25 python3 - "$ENQ" > "$TMP/tf.json" 2>"$TMP/tf.err" <<'PYEOF'
+import json, os, sys, time, urllib.request
 
 q = sys.argv[1]
 key = os.environ["TF_KEY"]
 URL = "https://agent.tinyfish.ai/mcp"
+deadline = time.monotonic() + 22.0
 
 def rpc(payload, session=None):
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        raise TimeoutError("TinyFish MCP 总超时（22s）")
     h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
          "X-API-Key": key}
     if session:
         h["Mcp-Session-Id"] = session
     req = urllib.request.Request(URL, data=json.dumps(payload).encode(), headers=h)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=max(1.0, min(15.0, rem))) as r:
         # hosted 强制：initialize 响应头下发 mcp-session-id，后续请求必须回带
         return r.headers.get("mcp-session-id"), r.read().decode("utf-8", "replace")
 
@@ -543,7 +614,7 @@ print(json.dumps(b))' "$ENQ")" \
 f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结果带 excerpts + 发布日期
   # 握手 3 步、每步 40s 上限，卡住时会把整轮拖到 2 分钟（2026-12-04 实测 126s）→ 外层统一 25s 封顶
   # 走 MCP 握手（initialize → notifications/initialized → tools/call），交给 mcp_call.py。
-  timeout --foreground 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
+  D_REACH_MCP_BUDGET=22 timeout --foreground 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
     "$(python3 -c 'import json,sys;q=sys.argv[1];print(json.dumps({"objective":q,"search_queries":[q]}))' "$ENQ")" \
     > "$TMP/parallel.json" 2>/dev/null
   # 失败时脚本打 MCP_ERROR 行（不是 JSON），标 skip 而不是让解析器报「无响应」
@@ -557,6 +628,7 @@ f_youcom() {   # You.com 官方 Search API（X-API-Key），免费档 100 次/�
   # 官方 REST 端点 2 秒就回，所以换成带 key 的 REST。没配 key 时退回旧的 MCP 档。
   _yck=$(sh "$DIR/load_key.sh" YOU_API_KEY https://you.com/platform 2>/dev/null) || _yck=""
   if [ -n "$_yck" ]; then
+    gate youcom || return 0
     curl -s --max-time 15 -G "https://api.you.com/v1/search" -H "X-API-Key: $_yck" \
       --data-urlencode "query=$ENQ" --data-urlencode "count=6" \
       -o "$TMP/youcom.json" -w '%{http_code}' > "$TMP/youcom.http" 2>/dev/null
@@ -564,7 +636,7 @@ f_youcom() {   # You.com 官方 Search API（X-API-Key），免费档 100 次/�
     return
   fi
   # 免 Key MCP 兜底：网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
-  timeout --foreground 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
+  D_REACH_MCP_BUDGET=22 timeout --foreground 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
     "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":6}))' "$ENQ")" \
     > "$TMP/youcom.json" 2>/dev/null
   if [ "$(head -c 11 "$TMP/youcom.json" 2>/dev/null)" = "MCP_ERROR: " ]; then
@@ -670,6 +742,7 @@ PY
 }
 f_wiki() {   # Wikipedia REST summary：概念/人物/术语/地名，0.7s、完全免费、无限量
   gate wiki || return 0
+  local _wt0=$SECONDS
   # 「紫砂壶是什么」这种疑问句直接搜 opensearch 会返回空数组（没有条目叫这个名字），
   # 要先剥掉疑问词再搜，否则回退成整个 query 去取 summary 必然 404
   STRIP='import re,sys
@@ -679,7 +752,7 @@ q=re.sub(r"^(什么是|介绍一下|讲讲)", "", q)
 print(q.strip() or sys.argv[1])'
   BASEQ=$(python3 -c "$STRIP" "$ZHQ" 2>/dev/null || echo "$ZHQ")
   os_search() {
-    curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
+    curl -s --max-time 8 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
       "https://zh.wikipedia.org/w/api.php" \
       --data-urlencode "action=opensearch" --data-urlencode "search=$1" \
       --data-urlencode "limit=1" --data-urlencode "format=json" \
@@ -691,7 +764,7 @@ except Exception: print("")' 2>/dev/null
   # 多词 query（「杭州 西湖 门票」）opensearch 常返空；再用 list=search 兜底取首条标题。
   # 两轮都空说明维基确实没有对应条目 —— 此时记 0 命中，不能留 404（会被误判成通道故障）。
   ls_search() {
-    curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
+    curl -s --max-time 8 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
       "https://zh.wikipedia.org/w/api.php" \
       --data-urlencode "action=query" --data-urlencode "list=search" \
       --data-urlencode "srsearch=$1" --data-urlencode "srlimit=1" \
@@ -702,9 +775,9 @@ try:
 except Exception: print("")' 2>/dev/null
   }
   TITLE=$(os_search "$ZHQ")
-  [ -z "$TITLE" ] && TITLE=$(os_search "$BASEQ")
-  [ -z "$TITLE" ] && TITLE=$(ls_search "$BASEQ")
-  [ -z "$TITLE" ] && TITLE=$(ls_search "$ZHQ")
+  [ -z "$TITLE" ] && [ $((SECONDS - _wt0)) -lt 20 ] && TITLE=$(os_search "$BASEQ")
+  [ -z "$TITLE" ] && [ $((SECONDS - _wt0)) -lt 20 ] && TITLE=$(ls_search "$BASEQ")
+  [ -z "$TITLE" ] && [ $((SECONDS - _wt0)) -lt 20 ] && TITLE=$(ls_search "$ZHQ")
   if [ -z "$TITLE" ]; then
     printf '{"type":"none"}' > "$TMP/wiki.json"
     printf '200' > "$TMP/wiki.http"
@@ -713,7 +786,7 @@ except Exception: print("")' 2>/dev/null
   # REST summary 端点自己会跟随繁简重定向（/w/api.php?redirects=1 对中文维基的繁简重定向不生效，
   # 「紫砂壶」会拿到「簡繁重定向」那段说明文字而不是正文）
   ENC=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1].replace(" ","_")))' "$TITLE" 2>/dev/null)
-  curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" "https://zh.wikipedia.org/api/rest_v1/page/summary/$ENC" \
+  curl -s --max-time 8 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" "https://zh.wikipedia.org/api/rest_v1/page/summary/$ENC" \
     -o "$TMP/wiki.json" -w '%{http_code}' > "$TMP/wiki.http" 2>/dev/null
 
   # 中文条目常常只有一句话（实测「小米手环」64 字符、「RAG」174 字符，
@@ -721,8 +794,8 @@ except Exception: print("")' 2>/dev/null
   ZH_LEN=$(python3 -c 'import json,sys
 try: print(len(json.load(open(sys.argv[1])).get("extract") or ""))
 except Exception: print(0)' "$TMP/wiki.json" 2>/dev/null || echo 0)
-  if [ "${ZH_LEN:-0}" -lt 300 ] && [ -n "$ENQ" ] && [ "$ENQ" != "$ZHQ" ]; then
-    EN_TITLE=$(curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
+  if [ "${ZH_LEN:-0}" -lt 300 ] && [ -n "$ENQ" ] && [ "$ENQ" != "$ZHQ" ] && [ $((SECONDS - _wt0)) -lt 20 ]; then
+    EN_TITLE=$(curl -s --max-time 8 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" -G \
       "https://en.wikipedia.org/w/api.php" \
       --data-urlencode "action=query" --data-urlencode "list=search" \
       --data-urlencode "srsearch=$ENQ" --data-urlencode "srlimit=1" \
@@ -731,9 +804,9 @@ except Exception: print(0)' "$TMP/wiki.json" 2>/dev/null || echo 0)
 try:
     d=json.load(sys.stdin); s=(d.get("query") or {}).get("search") or []; print(s[0]["title"] if s else "")
 except Exception: print("")' 2>/dev/null)
-    if [ -n "$EN_TITLE" ]; then
+    if [ -n "$EN_TITLE" ] && [ $((SECONDS - _wt0)) -lt 20 ]; then
       EN_ENC=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1].replace(" ","_")))' "$EN_TITLE" 2>/dev/null)
-      curl -s --max-time 12 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" \
+      curl -s --max-time 8 -A "d-reach/1.0 (+https://github.com/DuanZGit/D-reach)" \
         "https://en.wikipedia.org/api/rest_v1/page/summary/$EN_ENC" -o "$TMP/wiki_en.json" 2>/dev/null
       python3 - "$TMP/wiki.json" "$TMP/wiki_en.json" <<'PYPICK'
 import json, sys
@@ -782,23 +855,48 @@ launch() {   # $1 = 函数名；失败不拖垮整体
       if [ "$DUAL" = "1" ]; then
         # 通用网页通道：中文版、英文版各打一次，各写各的子目录，渲染时合并
         ( TMP="$TMP/zh"; Q="$ZHQ"; ENQ="$ZHQ"; "$fn" ) &
-        ( TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+        if [ "$key" = "brave" ]; then
+          # Brave 免费套餐限制 1 QPS：英文子进程错峰 1.1s 避免并发撞 429
+          ( sleep 1.1; TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+        else
+          ( TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+        fi
         return 0
       fi ;;
   esac
   ( "$fn" ) &
 }
+# 本轮起始时间必须在 launch 之前确定（调用方已给就沿用，比如插件那边能算得更准）
+[ -n "${D_REACH_T0:-}" ] || D_REACH_T0=$(date +%s)
+export D_REACH_T0
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
   for fn in f_langsearch f_exa f_fcres; do launch "$fn"; done
 fi
-wait
+wait_stragglers() {
+  # 慢尾巴软超时：等第一路返回后，其余还在跑的路再给 D_REACH_STRAGGLER_GRACE 秒（默认 15）。
+  # 还超时的那几路就放弃（本轮记为超时，下轮照常重跑，不会长期判死）。
+  # 正常路径几乎零开销：先 wait -n 拿第一路，再普通 wait 收尾；只有一个守护进程。
+  local grace="${D_REACH_STRAGGLER_GRACE:-15}"
+  case "$grace" in ''|*[!0-9]*) grace=15 ;; esac
+  if [ "$grace" = "0" ]; then wait; return 0; fi
+  wait -n 2>/dev/null || true      # 第一路返回（同时也 reap 了它）
+  local -a rest=()
+  mapfile -t rest < <(jobs -rp 2>/dev/null)
+  if [ "${#rest[@]}" -eq 0 ]; then wait; return 0; fi
+  # 守护进程不能继承 stdout/stderr：否则调用方读管道要等它退出，等于白等满 grace
+  ( sleep "$grace"; for p in "${rest[@]}"; do kill "$p" 2>/dev/null; done ) >/dev/null 2>&1 &
+  local wd=$!
+  # 只等剩下的通道，不能裸 wait（会连守护进程一起等满 grace）
+  wait "${rest[@]}" 2>/dev/null || true
+  kill "$wd" 2>/dev/null || true
+  wait "$wd" 2>/dev/null || true
+}
+
+wait_stragglers
 
 # ---------- 渲染 ----------
-# 本轮起始时间：给 history.jsonl 算耗时用（调用方已给就沿用，比如插件那边能算得更准）
-[ -n "${D_REACH_T0:-}" ] || D_REACH_T0=$(date +%s)
-export D_REACH_T0
 # 脚本指纹：通道的「这路坏了/要登录」结论绑定它。改了脚本旧结论自动作废，
 # 不用手删 channels.json（照 Agent-Reach 的 fingerprint 失效机制）。
 D_REACH_FP=$(cat "$DIR/fanout.sh" "$DIR/route_config.py" | md5sum 2>/dev/null | cut -c1-8)
@@ -1400,7 +1498,7 @@ SECTIONS = [
      "⚠️ AI 浓缩回答、非来源链接 —— 关键结论必须另找一手源验证",
      lambda: load_text("qianfan.txt"), False),
     ("gh",       "GitHub 仓库搜索（★ 排序，免 Key）", "免 Key 10 次/分钟；只认英文关键词", r_gh, False),
-    ("fcdev",    "Firecrawl Developer Index（编程一手源 70M+）", "免 Key 不限量", r_fcdev, False),
+    ("fcdev",    "Firecrawl Developer Index（编程一手源 70M+）", "免 Key 不限量；有 key 走 key（1 credit/次，受 firecrawl 月度闸门）", r_fcdev, False),
     ("se",       "StackExchange（报错排障）", "免 Key 不限量", r_se, False),
     ("hn",       "Hacker News（深技术讨论）", "免 Key 不限量", r_hn, False),
     ("jj",       "掘金（中文技术长尾）", "免 Key 不限量", r_jj, False),
@@ -1500,7 +1598,42 @@ def _atomic_write(path, text):
     tmpf.write_text(text, encoding="utf-8")
     tmpf.replace(path)
 
-TOUCHED = set()     # 本轮真正改过的通道键：保存时只合并这些，别整份覆盖别的进程的更新
+TOUCHED = set()       # 本轮真正改过的通道键：保存时只合并这些，别整份覆盖别的进程的更新
+ROUND_OUTCOMES = {} # key -> (status, code)，在文件锁内按磁盘最新状态重放，防止并发丢增量
+
+def _apply_mark(store, key, status, code, stamp_iso, now_dt):
+    if status == "not-configured":
+        v = store.get(key)
+        if isinstance(v, dict):
+            v["streak_fail"] = 0
+            for f in ("suspend_until", "suspend_secs", "code"):
+                v.pop(f, None)
+            if FP:
+                v["fp"] = FP
+        return
+    v = store.setdefault(key, {"streak_fail": 0})
+    if FP:
+        v["fp"] = FP
+    if status == "ok":
+        v["streak_fail"] = 0
+        v["last_ok"] = stamp_iso
+        for f in ("suspend_until", "suspend_secs", "code"):   # 成功即解除挂起
+            v.pop(f, None)
+    elif status == "fail":
+        v["last_fail"] = stamp_iso
+        code = code or "upstream"
+        v["code"] = code
+        if code in NEEDS:
+            secs = CODE_TTL.get(code, NEEDS_TTL)
+        else:
+            v["streak_fail"] = v.get("streak_fail", 0) + 1
+            n = v["streak_fail"]
+            secs = BACKOFF[min(n - 3, len(BACKOFF) - 1)] if n >= 3 else 0
+        if secs:
+            v["suspend_until"] = (
+                now_dt + timedelta(seconds=secs)
+            ).isoformat(timespec="seconds")
+            v["suspend_secs"] = secs
 
 def save_health(h):
     try:
@@ -1516,8 +1649,16 @@ def save_health(h):
                 if isinstance(_v, dict) and _v.get("fp") and FP and _v["fp"] != FP:
                     for _f in ("suspend_until", "suspend_secs", "code", "streak_fail"):
                         _v.pop(_f, None)
+            now_dt = datetime.now(timezone.utc)
             for _k in TOUCHED:
-                if _k in h:
+                if _k in ROUND_OUTCOMES:
+                    _st, _cd = ROUND_OUTCOMES[_k]
+                    _apply_mark(disk, _k, _st, _cd, now_iso, now_dt)
+                    if _k in disk:
+                        h[_k] = disk[_k]
+                    else:
+                        h.pop(_k, None)
+                elif _k in h:
                     disk[_k] = h[_k]
             _atomic_write(HEALTH, json.dumps(disk, indent=2, ensure_ascii=False))
     except Exception:
@@ -1547,6 +1688,7 @@ NEEDS_TITLE = {
     "ratelimit": "限流中", "notfound": "端点失效", "setup": "依赖缺失",
 }
 NEEDS_TTL = 6 * 3600        # 确定性结论挂 6 小时，到期给一次自愈机会，不永久静默
+CODE_TTL = {"ratelimit": 120}   # 限流窗口短退避 2 分钟（GitHub 免 Key 10次/分、Brave 1 QPS）
 FP = os.environ.get("D_REACH_FP") or ""
 
 # 脚本改过 → 旧的「这路坏了」结论可能已不成立，作废重测
@@ -1563,31 +1705,10 @@ def mark(key, status, code=None):
     确定性类（NEEDS）首次失败就挂 6 小时，并在输出里点名该做什么。
     到期自动重试一次：成功清零、失败继续升级。通道不会「跳过→不跑→永不成功」死锁。
     """
-    v = health.setdefault(key, {"streak_fail": 0})
     TOUCHED.add(key)
-    ROUND.append({"key": key, "status": status})
-    if FP:
-        v["fp"] = FP
-    if status == "ok":
-        v["streak_fail"] = 0
-        v["last_ok"] = now_iso
-        for f in ("suspend_until", "suspend_secs", "code"):   # 成功即解除挂起
-            v.pop(f, None)
-    elif status == "fail":
-        v["last_fail"] = now_iso
-        code = code or "upstream"
-        v["code"] = code
-        if code in NEEDS:
-            secs = NEEDS_TTL
-        else:
-            v["streak_fail"] = v.get("streak_fail", 0) + 1
-            n = v["streak_fail"]
-            secs = BACKOFF[min(n - 3, len(BACKOFF) - 1)] if n >= 3 else 0
-        if secs:
-            v["suspend_until"] = (
-                datetime.now(timezone.utc) + timedelta(seconds=secs)
-            ).isoformat(timespec="seconds")
-            v["suspend_secs"] = secs
+    ROUND.append({"key": key, "status": "skip" if status == "not-configured" else status})
+    ROUND_OUTCOMES[key] = (status, code)
+    _apply_mark(health, key, status, code, now_iso, datetime.now(timezone.utc))
 
 total, okc, zero = 0, 0, 0
 txt_only = 0        # 只给 AI 摘要、没有来源链接的路数（千帆），不能算「有结果」
@@ -1709,15 +1830,9 @@ for key, name, note, fn, deep_only, LANG, CUR_DUAL in _iter_sections():
         failed.append(KL); mark(key, "fail", "antibot")
         continue
     if skip == "not-configured":
-        v = health.get(key)
-        if isinstance(v, dict):
-            v["streak_fail"] = 0
-            v.pop("suspend_until", None)
-            v.pop("suspend_secs", None)
-            v.pop("code", None)
         detail = load_text(key + ".txt") or "本机未配置此渠道。"
         print(f"### 🔇 {name} —— 未配置，已跳过且不计失败：{detail.strip()[:180]}\n")
-        skipped.append(KL); mark(key, "skip")
+        skipped.append(KL); mark(key, "not-configured")
         continue
     if skip == "err":
         detail = load_text(key + ".txt") or ""
@@ -1737,7 +1852,9 @@ for key, name, note, fn, deep_only, LANG, CUR_DUAL in _iter_sections():
     if code and code not in ("200", "000") and (rows is None or rows == [] or isinstance(rows, tuple)):
         # 状态码本身就是结论：429 是限流（再打更糟）、401/403 是凭据、404 是端点没了，
         # 这三类都算确定性失败；5xx 才当上游抖动、靠退避自愈。
-        _cls = ("ratelimit" if code == "429" else
+        _cls_hint = (load_text(key + ".cls") or "").strip()
+        _cls = (_cls_hint if _cls_hint in NEEDS else
+                "ratelimit" if code == "429" else
                 "auth" if code in ("401", "403") else
                 "notfound" if code == "404" else "upstream")
         print(f"### ⚠️ {name} —— HTTP {code}（{NEEDS_TITLE.get(_cls, '上游异常')}，不是「没搜到」）\n")
@@ -1773,17 +1890,27 @@ for key, name, note, fn, deep_only, LANG, CUR_DUAL in _iter_sections():
 print = _orig_print
 tmp = TMP0
 CUR_DUAL = False
+dual_partial = []
 for _k, _lst in _DUALMARK.items():
     _st = [x[0] for x in _lst]
+    _fail_codes = [c for st, c in _lst if st == "fail"]
     if "ok" in _st:
-        _orig_mark(_k, "ok")
+        if "ratelimit" in _fail_codes:
+            _orig_mark(_k, "fail", "ratelimit")
+            dual_partial.append(f"{_k}（单侧 429 限流，另一侧成功）")
+        else:
+            _orig_mark(_k, "ok")
+            if _fail_codes:
+                # 单边持续失败不能永远被「另一边成功」掩盖：再记一次 degraded 连败，
+                # 连续 3 轮才进退避阶梯（成功轮的半边结果照常保留）。
+                _orig_mark(_k, "fail", "degraded")
+                dual_partial.append(f"{_k}（单侧失败：{','.join(c or 'upstream' for c in _fail_codes)}）")
     elif "fail" in _st:
         _orig_mark(_k, "fail", next(c for st, c in _lst if st == "fail"))
     else:
         _orig_mark(_k, "skip")
-
 def norm_url(u):
-    """URL 归一化：去 fragment / utm 类参数 / www 前缀 / 尾斜杠，用于跨源判重。"""
+    """URL 归一化：只作跨源判重键（去 fragment / utm 类参数 / www 前缀 / 尾斜杠），不用于展示。"""
     try:
         from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
         s = urlsplit(str(u).strip())
@@ -1798,22 +1925,39 @@ def norm_url(u):
     except Exception:
         return str(u).strip().lower()
 
+
+def display_url(u):
+    """展示用 URL：保留原样，只剥跟踪参数（不动 www / 业务 ref 参数）。"""
+    try:
+        from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+        s = urlsplit(str(u).strip())
+        q = [(k, v) for k, v in parse_qsl(s.query)
+             if k.lower() not in ("utm_source", "utm_medium", "utm_campaign", "utm_term",
+                                  "utm_content", "fbclid", "gclid")]
+        return urlunsplit((s.scheme, s.netloc, s.path, urlencode(q), ""))
+    except Exception:
+        return str(u).strip()
+
 agg = {}
 for key, name, t, u, x, rank, lang in MERGE_ROWS:
     nu = norm_url(u)
     d = agg.get(nu)
     if d is None:
-        # url 存归一化后的：判重靠它，展示也靠它（原 URL 常带 utm/rankingId 这类跟踪参数）
-        d = agg[nu] = {"title": t, "url": nu, "snippet": x or "", "hits": [], "langs": set()}
+        # 判重靠 norm_url；展示保留原始 URL（只剥跟踪参数）
+        d = agg[nu] = {"title": t, "url": display_url(u), "snippet": x or "", "hits": [], "langs": set()}
     d["hits"].append((key, rank, lang))
     d["langs"].add(lang)
     if not d["snippet"] and x:
         d["snippet"] = x
 
 for d in agg.values():
-    n = len(d["hits"])
-    # 同一网页中英两轮都命中 = 两票（hits 里本来就是两条）
-    d["score"] = n * sum(CH_W.get(k, DW) / (r + 1) for k, r, _l in d["hits"])
+    # 按去重后的独立通道数计票：同一网页中英双查各命中一次，只算 1 个来源通道
+    uniq = {k for k, _r, _l in d["hits"]}
+    d["sources"] = len(uniq)
+    d["score"] = d["sources"] * sum(CH_W.get(k, DW) / (r + 1) for k, r, _l in d["hits"])
+    # 中英都命中：内容在两套检索词下都相关，作为次级加分，不能当成多一个来源
+    if len(d["langs"]) > 1:
+        d["score"] *= 1.15
 
 def _ltag(d):
     return "中英" if len(d["langs"]) > 1 else next(iter(d["langs"]))
@@ -1821,7 +1965,7 @@ def _ltag(d):
 LANG_N = {"中": 0, "英": 0, "中英": 0}
 for d in agg.values():
     LANG_N[_ltag(d)] += 1
-ranked = sorted(agg.values(), key=lambda d: (-d["score"], -len(d["hits"])))
+ranked = sorted(agg.values(), key=lambda d: (-d["score"], -d["sources"], -len(d["hits"])))
 MERGE_TOP = max(15, N * 3)
 
 if ranked:
@@ -1830,7 +1974,7 @@ if ranked:
     for d in ranked[:MERGE_TOP]:
         srcs = " · ".join(f"{k}#{r + 1}{'' if not DUAL else '·' + l}"
                           for k, r, l in sorted(d["hits"], key=lambda h: h[1]))
-        print(f"- 〔{_ltag(d)}〕**[{d['title']}]({d['url']})** — {len(d['hits'])} 源（{srcs}）"
+        print(f"- 〔{_ltag(d)}〕**[{d['title']}]({d['url']})** — {d['sources']} 源（{srcs}）"
               + (f" — {d['snippet']}" if d["snippet"] else ""))
     print()
 
@@ -1860,14 +2004,11 @@ for k, v in health.items():
     left = _left(v)
     _code = v.get("code") or ""
     if _code in NEEDS:
-        # 确定性结论：不是「次数到了」，是「这条路需要人处理」，措辞必须不同
-        need.append(f"{k}（{NEEDS_TITLE.get(_code, '异常')}"
-                    + (f"，{left // 60 + 1} 分钟后重试" if left else "") + "）")
-    elif v.get("streak_fail", 0) >= 3:
-        weak.append(
-            f"{k}({v['streak_fail']} 连败，挂起 {left // 60 + 1} 分钟)" if left
-            else f"{k}({v['streak_fail']} 连败，已到期下次会重试)"
-        )
+        if left:
+            # 确定性结论：只报还在挂起窗口内的；已到期的留待下次重试，不再刷屏警告
+            need.append(f"{k}（{NEEDS_TITLE.get(_code, '异常')}，{left // 60 + 1} 分钟后重试）")
+    elif v.get("streak_fail", 0) >= 3 and left:
+        weak.append(f"{k}({v['streak_fail']} 连败，挂起 {left // 60 + 1} 分钟)")
 _head = (
     f"{okc - txt_only} 路有结果，共 {total} 条来源"
     if total
@@ -1878,6 +2019,7 @@ if agg:
 print(f"---\n**汇总**：{_head}"
       + (f"；{zero} 路 0 命中" if zero else "")
       + (f"；{len(failed)} 路失败（{ '、'.join(failed) }）" if failed else "")
+      + (f"；双语部分异常（{'、'.join(dual_partial)}）" if dual_partial else "")
       + (f"；{len(skipped)} 路跳过（{ '、'.join(skipped) }）" if skipped else "")
       + (f"；网站过滤去掉 {DOMAIN_DROPPED} 条" if DOMAIN_DROPPED else "") + "。\n")
 if weak:
@@ -1940,5 +2082,13 @@ except Exception:
 PY
 
 # 跑完自动校准官方额度（本地计数 ≠ 厂商剩余；校准结果写入 quota.json 的 _official 段）
-# 失败只写 stderr，不阻塞、不影响本轮结果。D_REACH_SKIP_PROBE=1 可关。
-[ "${D_REACH_SKIP_PROBE:-0}" = "1" ] || python3 "$DIR/quota_probe.py" --quiet 2>&1 >/dev/null | sed 's/^/  /' || true
+# 改为后台跑：它只是校准，不该让本轮检索多等一次网络往返。
+# 输出重定向到日志文件（不能留给本轮 stdout/stderr：调用方要读到 EOF 才认为本轮结束）。
+# D_REACH_SKIP_PROBE=1 可关；失败只进日志，不影响本轮结果。
+if [ "${D_REACH_SKIP_PROBE:-0}" != "1" ]; then
+  _probe_log="${D_REACH_PROBE_LOG:-$HOME/.agent-reach/quota-probe.log}"
+  mkdir -p "$(dirname "$_probe_log")" 2>/dev/null
+  python3 "$DIR/quota_probe.py" --quiet >>"$_probe_log" 2>&1 &
+  # 脱离 job 表：否则上面的软超时/收尾会把这次校准当成本轮通道一起等
+  disown 2>/dev/null || true
+fi

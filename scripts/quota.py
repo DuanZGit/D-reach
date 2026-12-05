@@ -17,11 +17,13 @@
 Firecrawl Research Index（论文端点）官方明确免费，本技能也不记账。
 免 Key 不限量通道（Firecrawl Dev Index / TinyFish / StackExchange / HN / OpenAlex / Crossref / 掘金 / gh …）不记账。
 """
+import calendar
 import contextlib
 import fcntl
 import json
 import os
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -75,9 +77,28 @@ def _load():
     return d
 
 
+def _reset_stale_buckets(d, now=None):
+    """写回前归零已跨月/跨日的旧服务桶，避免过时计数滞留磁盘。"""
+    now = now or datetime.now(timezone.utc)
+    cur_month = now.strftime("%Y-%m")
+    cur_day = now.strftime("%Y-%m-%d")
+    for svc, b in list(d.items()):
+        if svc.startswith("_") or not isinstance(b, dict):
+            continue
+        if b.get("month") != cur_month or b.get("day") != cur_day:
+            _bucket(d, svc, now=now)
+
+
 def _save(d):
+    _reset_stale_buckets(d)
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text(json.dumps(d, indent=2))
+    tmp = FILE.with_name(f"{FILE.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False))
+        tmp.replace(FILE)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 @contextlib.contextmanager
@@ -88,7 +109,7 @@ def _locked():
     并发量真上去（>50 进程/秒）再换 per-service 锁。
     """
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = FILE.with_suffix(FILE.suffix + ".lock")
+    lock_path = FILE.with_name(FILE.name + ".lock")
     with open(lock_path, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
@@ -97,18 +118,30 @@ def _locked():
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def _bucket(d, svc):
+def _nonneg_int(val):
+    try:
+        n = int(val)
+        return n if n >= 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _bucket(d, svc, now=None):
     """跨月/跨日自动归零。"""
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    cur_month = now.strftime("%Y-%m")
+    cur_day = now.strftime("%Y-%m-%d")
     b = d.get(svc)
     if not isinstance(b, dict):
-        b = {"month": now.strftime("%Y-%m"), "day": now.strftime("%Y-%m-%d"),
-             "monthly": 0, "daily": 0}
+        b = {"month": cur_month, "day": cur_day, "monthly": 0, "daily": 0}
         d[svc] = b
-    if b["month"] != now.strftime("%Y-%m"):
-        b["monthly"], b["month"] = 0, now.strftime("%Y-%m")
-    if b["day"] != now.strftime("%Y-%m-%d"):
-        b["daily"], b["day"] = 0, now.strftime("%Y-%m-%d")
+        return b
+    b["monthly"] = _nonneg_int(b.get("monthly"))
+    b["daily"] = _nonneg_int(b.get("daily"))
+    if b.get("month") != cur_month:
+        b["monthly"], b["month"] = 0, cur_month
+    if b.get("day") != cur_day:
+        b["daily"], b["day"] = 0, cur_day
     return b
 
 
@@ -175,7 +208,7 @@ SPEND_WARN_USD = 20.0
 def _budget(d):
     """给 agent 看的规划视图：到裕度线还剩多少，以及今日可用建议。"""
     now = datetime.now(timezone.utc)
-    days_in_month = 28 if now.month == 2 else 30 if now.month in (4, 6, 9, 11) else 31
+    days_in_month = calendar.monthrange(now.year, now.month)[1]
     days_left = max(days_in_month - now.day + 1, 1)
     lines, advice = [], []
     lines.append(f"裕度：保留 {RESERVE:.0%}（裕度线 = 上限的 {1 - RESERVE:.0%}）；"

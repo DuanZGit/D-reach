@@ -18,10 +18,13 @@
   jina        只有 dashboard，无公开额度 API
   langsearch  官方只给 token 日额度，无查询端点
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -167,24 +170,43 @@ PROBES = {
 }
 
 
+@contextlib.contextmanager
+def _locked():
+    """与 quota.py 共用同一把锁，避免官方校准覆盖并发计数写入。"""
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = FILE.with_name(FILE.name + ".lock")
+    with open(lock_path, "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def load():
     try:
-        return json.loads(FILE.read_text())
+        d = json.loads(FILE.read_text())
+        return d if isinstance(d, dict) else {}
     except Exception:
         return {}
 
 
 def save(d):
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(FILE.suffix + ".tmp")
-    tmp.write_text(json.dumps(d, indent=2))
-    tmp.replace(FILE)
+    tmp = FILE.with_name(f"{FILE.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(json.dumps(d, indent=2))
+        tmp.replace(FILE)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def run(max_age=0):
     """max_age>0 时：如果上次校准已在 N 秒内，直接复用，不重复请求厂商接口。"""
     if max_age:
-        old = (load().get("_official") or {})
+        with _locked():
+            old = (load().get("_official") or {})
         stamps = [v.get("probed_at") for v in old.values() if v.get("state") == "ok"]
         if stamps:
             try:
@@ -204,9 +226,10 @@ def run(max_age=0):
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for v in out.values():
         v["probed_at"] = stamp
-    d = load()
-    d["_official"] = out
-    save(d)
+    with _locked():
+        d = load()
+        d["_official"] = out
+        save(d)
     return out
 
 

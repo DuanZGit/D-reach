@@ -165,7 +165,7 @@ $环境变量 → ~/.config/agents/env（用户级集中 env）→ <技能目录
 | LangSearch | `LANGSEARCH_API_KEY` | langsearch.com |
 | 知乎开放平台（站内搜索 / 全网搜索 / 热榜 / 直答，**同一个 key**） | `ZHIHU_SEARCH_API_KEY` | developer.zhihu.com（个人中心新建 Access Secret；日限免 知乎搜索 5000 / 全网 5000 / 热榜 100 / 直答 100 / 问题发现 100 / 知识库 500 / 创作 500 / 小工具 10 / 用户数据 10000） |
 | Brave Search（fanout 已接，base 档） | `BRAVE_API_KEY` | api-dashboard.search.brave.com/app/keys（每月 $5 免费 credits = 1,000 次；$5/1,000 requests，50 qps） |
-| You.com（fanout 已接，base 档） | `YOU_API_KEY` | you.com/platform（免费档 100 次/天走免 Key MCP；有 key 走官方 REST，**$5/1,000 次**，p50 约 0.4s） |
+| You.com（fanout 已接，按需/专项通道） | `YOU_API_KEY` | you.com/platform（免费档 100 次/天走免 Key MCP；有 key 走官方 REST 且受 `gate youcom` 日限额管控，**$5/1,000 次**，p50 约 0.4s） |
 | ~~腾讯元宝搜索 WSA~~ | 已弃用（2026-11-22 移除，按量计费且从未配 key） | — |
 
 > **You.com 必须优先走官方 REST**：免 Key MCP（`?profile=free`）实测握手三步各要 40 秒以上、英文查询 100% 超时；配了 `YOU_API_KEY` 时 `f_youcom` 直接打 `GET https://api.you.com/v1/search`（2 秒回），MCP 只在无 key 时作兜底。按次计费，单价记在 `quota.py:UNIT_PRICE_USD`，`quota.py budget` 会折算成美元并在超过 `SPEND_WARN_USD`（默认 $20/月）时提醒。You.com 没有公开的余额查询接口，余额只能看控制台。
@@ -213,14 +213,16 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 **中英双查（2026-12-04 起，每一档都生效）**：插件每轮先让模型把 query 改写成「中文一版 + 英文一版」检索词
 （调用方传了 `zh`/`en` 就直接用，省一次模型调用；改写失败则缺的那版退回原句）。两版不同时：
 - 通用网页通道（`tf parallel youcom anysearch tavily serper brave fcs exa langsearch`）中英各打一次，限额通道额度按两次扣；
+  例外：`youcom` 配了付费 key（按次计费）时只打一版、不做中英双查。
 - 社区/垂直站只喂本站语言：千帆、知乎、掘金、SegmentFault、小红书、B站、维基用中文；StackExchange、HN、GitHub、
   OpenAlex、Crossref、Firecrawl 开发者/论文索引用英文。不再因为「原句是中文」就跳过英文站；
-- 通道健康按「任一语言成功就算成功、两种都失败才算失败」记一笔，不会因为双查把连败计数翻倍。
+- 通道健康按「任一语言成功就算成功、两种都失败才算失败」记一笔，不会因为双查把连败计数翻倍；
+  单边失败会额外记一次 `degraded` 连败，连续 3 轮单边失败就进退避阶梯（不让一侧持续坏掉被另一侧的成功掩盖）。
 
 > 判档不在 fanout.sh 里做。`auto` 的做法照搬 Google AI Mode / ChatGPT / Perplexity：模型只写检索词，
-> 搜索后端固定 —— 免费底座 `tf + parallel + youcom + anysearch + tavily` 每轮都跑（中英各一遍），
-> 模型在同一次调用里再补 0-3 个专项通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
-> qianfan,zhihuall / langsearch / serper）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
+> 搜索后端固定 —— 纯免费底座 `tf + parallel + anysearch + tavily` 每轮都跑（中英各一遍），
+> 模型在同一次调用里再补 0-3 个专项/按需通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
+> qianfan,zhihuall / langsearch / serper / youcom）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
 > XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。
 
 **通道健康状态**：每轮结果写进 `~/.agent-reach/channels.json`（ok / fail / streak_fail / suspend_until）。

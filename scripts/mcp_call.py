@@ -15,6 +15,7 @@ Parallel 的免费档三个工具都是「问一次答一次」，用不上那�
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -22,7 +23,20 @@ PROTO = "2024-11-05"
 TIMEOUT = 40
 
 
-def _post(endpoint: str, body: dict, session: str | None) -> tuple[str, str | None]:
+def _budget_secs() -> float:
+    raw = os.environ.get("D_REACH_MCP_BUDGET", "").strip()
+    if not raw:
+        return 45.0
+    try:
+        val = float(raw)
+        return val if val > 0 else 45.0
+    except ValueError:
+        return 45.0
+
+
+def _post(
+    endpoint: str, body: dict, session: str | None, timeout: float = TIMEOUT
+) -> tuple[str, str | None]:
     data = json.dumps(body).encode()
     req = urllib.request.Request(endpoint, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
@@ -37,7 +51,7 @@ def _post(endpoint: str, body: dict, session: str | None) -> tuple[str, str | No
     req.add_header("MCP-Protocol-Version", PROTO)
     if session:
         req.add_header("Mcp-Session-Id", session)
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+    with urllib.request.urlopen(req, timeout=max(0.05, min(TIMEOUT, timeout))) as resp:
         raw = resp.read().decode("utf-8", "replace")
         sid = resp.headers.get("Mcp-Session-Id") or session
     return raw, sid
@@ -76,6 +90,13 @@ def main() -> int:
         print(f"MCP_ERROR: 参数不是合法 JSON（{e}）")
         return 1
 
+    budget = _budget_secs()
+    deadline = time.monotonic() + budget
+
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        print(f"MCP_ERROR: 总超时（{budget:g}s）")
+        return 1
     try:
         raw, sid = _post(
             endpoint,
@@ -90,6 +111,7 @@ def main() -> int:
                 },
             },
             None,
+            timeout=min(TIMEOUT, rem),
         )
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         print(f"MCP_ERROR: initialize 失败（{e}）")
@@ -99,11 +121,24 @@ def main() -> int:
         return 1
 
     # notifications/initialized 是单向通知，服务端可能回 202 空体，失败也无所谓
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        print(f"MCP_ERROR: 总超时（{budget:g}s）")
+        return 1
     try:
-        _post(endpoint, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
+        _post(
+            endpoint,
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            sid,
+            timeout=min(TIMEOUT, rem),
+        )
     except (urllib.error.URLError, TimeoutError, OSError):
         pass
 
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        print(f"MCP_ERROR: 总超时（{budget:g}s）")
+        return 1
     try:
         raw, _ = _post(
             endpoint,
@@ -114,6 +149,7 @@ def main() -> int:
                 "params": {"name": tool, "arguments": args},
             },
             sid,
+            timeout=min(TIMEOUT, rem),
         )
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         print(f"MCP_ERROR: tools/call 失败（{e}）")

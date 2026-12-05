@@ -48,7 +48,7 @@ has "有汇总段" "$OUT" "**汇总**"
 
 # ---------- 2. 跨源合并段存在且带源计数 ----------
 printf '\n[2/5] 跨源合并段\n'
-has "有合并段标题" "$OUT" "### 🔀 跨源共识"
+has "有合并段标题" "$OUT" "### 🔀 合并排序"
 if printf '%s' "$OUT" | grep -qE '源（[a-z]+#[0-9]+'; then
   ok "条目带源名次标注"
 else
@@ -57,9 +57,9 @@ fi
 
 # ---------- 3. 合并段的 URL 已归一化（不带跟踪参数） ----------
 printf '\n[3/5] 合并段 URL 归一化\n'
-MERGE=$(printf '%s' "$OUT" | sed -n '/### 🔀 跨源共识/,/^### /p' | head -40)
+MERGE=$(printf '%s' "$OUT" | sed -n '/### 🔀 合并排序/,/^### /p' | head -40)
 hasnt "合并段无 utm_source" "$MERGE" "utm_source="
-hasnt "合并段无 rankingId" "$MERGE" "rankingId="
+hasnt "合并段无 fbclid" "$MERGE" "fbclid="
 
 # ---------- 4. 超长 query 不崩 ----------
 printf '\n[4/5] 超长 query（300 字）\n'
