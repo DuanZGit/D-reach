@@ -11,6 +11,7 @@
 
 --lan 模式下 key 存在 ~/.agent-reach/gateway.key（首次自动生成，600）。
 """
+import gzip
 import ipaddress
 import json
 import os
@@ -19,15 +20,21 @@ import secrets
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import quota as _quota_mod
+
 SKILL = Path(__file__).resolve().parent.parent
 FANOUT = SKILL / "scripts" / "fanout.sh"
 DATA = Path.home() / ".agent-reach"
-QUOTA = DATA / "quota.json"
-HEALTH = DATA / "channels.json"
+QUOTA = Path(os.environ.get("D_REACH_QUOTA_FILE") or DATA / "quota.json")
+HEALTH = Path(os.environ.get("D_REACH_HEALTH") or DATA / "channels.json")
 KEYFILE = DATA / "gateway.key"
 PORT = int(os.environ.get("D_REACH_GATEWAY_PORT", "3426"))
 
@@ -557,6 +564,7 @@ PAGE = r"""<!doctype html>
   </div>
 </div>
 
+<script>/*__REACH_STATE__*/</script>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -565,6 +573,7 @@ const K = new URLSearchParams(location.search).get('k') || '';
 const BASE = location.pathname.replace(/\/(index\.html)?$/, "");
 const api = p => BASE + p + (K ? (p.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(K) : '');
 
+let inlineState = window.__REACH_STATE__ || null;  // 首屏由服务端内联，省一次 RTT；用完即弃
 let channels = [];      // /api/state 的通道
 let quota = {};         // key -> {used, limit, official}
 let lastRun = null;     // {q, deep, cells: {key: {status, count, note}}, stats}
@@ -602,9 +611,9 @@ function cellFor(ch){
   if (run) return run;
   if (ch.tier === 'base' && !ch.default_on) return {status:'idle', count:0, note:'不在默认启用清单'};
   if (ch.tier === 'deep' && !ch.deep_on) return {status:'idle', count:0, note:'不在 deep 清单'};
-  // 确定性结论优先于「连败几次」：要登录的通道 streak 一直是 0，只看次数会显成正常
-  if (ch.code && CODE_TITLE[ch.code]) return {status:'fail', count:0, note: CODE_TITLE[ch.code] + '，要你处理'};
-  if (ch.streak_fail >= 3) return {status:'fail', count:0, note:'连败 ' + ch.streak_fail + ' 次，默认跳过'};
+  // 确定性结论优先于「连败几次」：只展示仍在挂起窗口内的状态，已到期等待下次重试
+  if (ch.code && ch.suspended && CODE_TITLE[ch.code]) return {status:'fail', count:0, note: CODE_TITLE[ch.code] + '，要你处理'};
+  if (ch.streak_fail >= 3 && ch.suspended) return {status:'fail', count:0, note:'连败 ' + ch.streak_fail + ' 次，默认跳过'};
   if (ch.streak_fail > 0)  return {status:'warn', count:0, note:'上次失败 ' + ch.streak_fail + ' 次'};
   if (ch.last_ok)          return {status:'idle', count:0, note:'上次 ' + ch.last_ok.slice(5,16).replace('T',' ')};
   return {status:'idle', count:0, note:'还没跑过'};
@@ -793,14 +802,15 @@ async function loadHistory(){
 
 async function loadState(){
   try {
-    const s = await (await fetch(api('/api/state'))).json();
+    const s = inlineState || await (await fetch(api('/api/state'))).json();
+    inlineState = null;
     channels = s.channels;
     defaultsError = s.defaults_error || '';
     updateRouteLabels();
     quota = {};
     for (const q of s.quota) quota[q.svc] = q;
     // 把 quota 的 key 名对齐到通道 key（brightdata <- bd 等）
-    const alias = {bd: 'brightdata', fcres: 'firecrawl'};
+    const alias = {bd: 'brightdata', fcres: 'firecrawl', fcs: 'firecrawl'};
     for (const ch of channels) {
       if (!quota[ch.key] && alias[ch.key]) quota[ch.key] = quota[alias[ch.key]];
     }
@@ -1008,46 +1018,110 @@ def history(limit=30):
 
 DEFAULTS_ERROR = ""
 
+# 路由清单（fanout.sh --list --json）缓存：一次调用 ~45ms（bash+python 启动开销），
+# 而 /api/state 每次刷新都读一遍 → 面板就会跟着慢。按「脚本/注册表/默认配置的
+# mtime+size」失效：改过任何一处就重读。D_REACH_ROUTE_CACHE_MS=0 可关掉。
+_ROUTE_CACHE_MS = 30_000
+try:
+    _ROUTE_CACHE_MS = max(0, int(os.environ.get("D_REACH_ROUTE_CACHE_MS", "30000")))
+except ValueError:
+    _ROUTE_CACHE_MS = 30_000
+_route_cache = {"key": None, "at": 0.0, "channels": None, "error": ""}
+
+
+def _route_cache_key():
+    default_file = Path(os.environ.get("D_REACH_DEFAULTS_FILE") or DATA / "fanout-defaults.json")
+    parts = []
+    for path in (FANOUT, FANOUT.parent / "route_config.py", default_file):
+        try:
+            st = path.stat()
+            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append("-")
+    return "|".join(parts)
+
 
 def channel_meta():
     global DEFAULTS_ERROR
     DEFAULTS_ERROR = ""
+    key = _route_cache_key() if _ROUTE_CACHE_MS else ""
+    if (key and _route_cache["key"] == key
+            and time.monotonic() - _route_cache["at"] < _ROUTE_CACHE_MS / 1000):
+        DEFAULTS_ERROR = _route_cache["error"]
+        return _route_cache["channels"] or []
+    channels, error = _fetch_channel_meta()
+    DEFAULTS_ERROR = error
+    if key and channels is not None:
+        _route_cache.update(key=key, at=time.monotonic(), channels=channels, error=error)
+    return channels or []
+
+
+def _fetch_channel_meta():
+    """真实读一次路由清单：返回 (channels, error)。失败时 channels 为 None（不写缓存）。"""
     try:
         result = subprocess.run(["bash", str(FANOUT), "--list", "--json"],
                                 capture_output=True, text=True, timeout=10)
         data = json.loads(result.stdout)
     except Exception as exc:
-        DEFAULTS_ERROR = f"Unable to read route config: {exc}"
-        return []
+        return None, f"Unable to read route config: {exc}"
     if not isinstance(data, dict):
-        DEFAULTS_ERROR = "Fanout returned an invalid route config response"
-        return []
-    DEFAULTS_ERROR = str(data.get("defaults_error") or "")
+        return None, "Fanout returned an invalid route config response"
+    error = str(data.get("defaults_error") or "")
     channels = data.get("channels")
     if not isinstance(channels, list):
-        DEFAULTS_ERROR = DEFAULTS_ERROR or "Fanout returned an invalid channel list"
-        return []
-    return [channel for channel in channels if isinstance(channel, dict)]
+        return None, error or "Fanout returned an invalid channel list"
+    return [channel for channel in channels if isinstance(channel, dict)], error
+
+
+def _is_suspended(v, now_utc):
+    until = v.get("suspend_until")
+    if not until or not isinstance(until, str):
+        return False
+    try:
+        return datetime.fromisoformat(until) > now_utc
+    except Exception:
+        return False
 
 
 def state():
     h = load_json(HEALTH)
     q = load_json(QUOTA)
+    if not isinstance(h, dict):
+        h = {}
+    if not isinstance(q, dict):
+        q = {}
     official = q.get("_official") or {}
+    now_utc = datetime.now(timezone.utc)
     chans = []
     for meta in channel_meta():
         v = h.get(meta["key"]) or {}
+        if not isinstance(v, dict):
+            v = {}
+        suspended = _is_suspended(v, now_utc)
         chans.append({
             "name": meta["name"], "key": meta["key"], "tier": meta["tier"],
             "default_on": meta["default_on"], "deep_on": meta["deep_on"],
             "streak_fail": v.get("streak_fail", 0),
-            "code": v.get("code"),
+            "code": v.get("code") if suspended else None,
+            "suspended": suspended,
+            "suspend_until": v.get("suspend_until") if suspended else None,
             "last_ok": v.get("last_ok"), "last_fail": v.get("last_fail"),
         })
+    q_norm = {k: (dict(v) if isinstance(v, dict) else v) for k, v in q.items()}
+    svc_keys = list(_quota_mod.LIMITS.keys())
+    for svc, v in q_norm.items():
+        if not svc.startswith("_") and isinstance(v, dict) and svc not in svc_keys:
+            svc_keys.append(svc)
     quota_rows = []
-    for svc, v in q.items():
-        if svc.startswith("_") or not isinstance(v, dict):
-            continue
+    for svc in svc_keys:
+        b = _quota_mod._bucket(q_norm, svc)
+        mo, day = _quota_mod.LIMITS.get(svc, (None, None))
+        used = b["monthly"] if mo else b["daily"]
+        limit = mo if mo else (day or 0)
+        soft = _quota_mod._soft(limit) if limit else None
+        price = _quota_mod.UNIT_PRICE_USD.get(svc)
+        spend_usd = round(b["monthly"] * price, 4) if price is not None else None
+        spend_warn = bool(spend_usd is not None and spend_usd >= _quota_mod.SPEND_WARN_USD)
         off = official.get(svc) or {}
         if off.get("state") == "ok" and svc == "firecrawl":
             s = f"{off.get('remaining')}/{off.get('total')}"
@@ -1057,9 +1131,19 @@ def state():
             s = "查不到"
         else:
             s = "·"
-        quota_rows.append({"svc": svc, "used": v.get("monthly", 0),
-                           "limit": {"firecrawl": 1000, "exa": 2500, "brightdata": 5000, "serper": 2500}.get(svc, 0),
-                           "official": s})
+        quota_rows.append({
+            "svc": svc,
+            "used": used,
+            "limit": limit,
+            "monthly": b["monthly"],
+            "daily": b["daily"],
+            "monthly_limit": mo,
+            "daily_limit": day,
+            "soft_limit": soft,
+            "spend_usd": spend_usd,
+            "spend_warn": spend_warn,
+            "official": s,
+        })
     # 知乎开放平台：9 项能力各自独立日额度，不进本地计数（官方 /api/v1/quota 实时返回）
     zh = official.get("zhihu") or {}
     if zh.get("state") == "ok" and zh.get("items"):
@@ -1100,16 +1184,34 @@ def search(body):
             "error": (r.stderr or "")[-400:] if r.returncode else None}
 
 
+def page_html():
+    """首屏 HTML：把 /api/state 内联进页面，省掉一次往返（弱网下约 20ms）。
+
+    JSON 里的 `</` 必须转义，否则通道备注里出现 `</script>` 会截断脚本块。
+    """
+    payload = json.dumps(state(), ensure_ascii=False).replace("</", "<\\/")
+    return PAGE.replace(
+        "/*__REACH_STATE__*/", "window.__REACH_STATE__ = " + payload + ";", 1
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
     def _send(self, code, body, ctype):
         data = body.encode("utf-8")
+        headers = [("Content-Type", ctype), ("Cache-Control", "no-store")]
+        # 面板是内网/反代访问，但首屏 44.8 KB 在弱网（fast4g 4Mbps）下光传输就 ~90ms。
+        # 文本响应统一 gzip：首屏字节降到约 1/5，浏览器原生解压，无视觉变化。
+        if len(data) >= 512 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            data = gzip.compress(data, 6)
+            headers.append(("Content-Encoding", "gzip"))
+            headers.append(("Vary", "Accept-Encoding"))
+        headers.append(("Content-Length", str(len(data))))
         self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -1137,7 +1239,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, NO_KEY_PAGE, "text/html; charset=utf-8")
             return self._send(403, '{"error":"forbidden"}', "application/json")
         if path == "/":
-            self._send(200, PAGE, "text/html; charset=utf-8")
+            self._send(200, page_html(), "text/html; charset=utf-8")
         elif path == "/manifest.webmanifest":
             self._send(200, MANIFEST, "application/manifest+json; charset=utf-8")
         elif path == "/drawer.js":
