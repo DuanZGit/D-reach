@@ -99,7 +99,13 @@ if (dryRun && version !== current.version) {
   }
   const cl = join(STAGE, "CHANGELOG.md");
   if (existsSync(cl)) {
-    writeFileSync(cl, readFileSync(cl, "utf8").replace(/当前版本：`[^`]*`/, `当前版本：\`${version}\``));
+    writeFileSync(
+      cl,
+      readFileSync(cl, "utf8")
+        .replace(/当前版本：`[^`]*`/, `当前版本：\`${version}\``)
+        // sync 时仓库 package.json 还是旧版号，未发布段会写成「未发布」；预览包里改成真版号
+        .replace(/^## 未发布$/m, `## ${version} — ${new Date().toLocaleDateString("sv-SE")}`),
+    );
   }
 }
 
