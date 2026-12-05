@@ -22,17 +22,33 @@ const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const bump = args.includes("--bump");
 
-const readVersion = () => JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 const bumpPatch = (v) => {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v);
   return m ? `${m[1]}.${m[2]}.${Number(m[3]) + 1}` : v;
 };
 
-// 1. 清空暂存区
+// 1. 先把版本号定下来并写回 package.json —— sync-readme 读的是 package.json，
+//    顺序反了就会把上一版的版本号写进 README，打进包里的也是旧号。
+const pkgPath = join(ROOT, "package.json");
+const current = existsSync(pkgPath)
+  ? JSON.parse(readFileSync(pkgPath, "utf8"))
+  : { version: "1.0.0" };
+const version = bump ? bumpPatch(current.version) : current.version;
+// --dry-run 不写回版本号：只预览会打成什么，仓库里的 package.json 保持干净
+if (!dryRun && current.version !== version) {
+  writeFileSync(pkgPath, JSON.stringify({ ...current, version }, null, 2) + "\n");
+  console.log(`版本号已写回 package.json：${current.version} → ${version}`);
+}
+
+// 2. 让 README / CHANGELOG 跟上代码（版本号、通道数、工具数、更新日志）
+//    放在打包之前：打进包里的 README 必须是这一版的，不能是上一版留下的。
+execFileSync("node", [join(ROOT, "scripts/sync-readme.mjs")], { stdio: "inherit" });
+
+// 3. 清空暂存区
 rmSync(STAGE, { recursive: true, force: true });
 mkdirSync(STAGE, { recursive: true });
 
-// 2. 插件源码（pwa.ts 是融合 pi-web-access 的那部分，必须一起打）
+// 3. 插件源码（pwa.ts 是融合 pi-web-access 的那部分，必须一起打）
 for (const f of ["index.ts", "pwa.ts", "runtime.ts"]) {
   const src = join(ROOT, "plugin", f);
   if (!existsSync(src)) throw new Error(`缺少 ${src}`);
@@ -62,7 +78,7 @@ for (const [rel, files] of SCRIPT_DIRS) {
 }
 
 // 4. 技能文档与参考（插件里的提示词要引用 skill 路径，别人装包也要能读）
-for (const f of ["SKILL.md", "README.md", "LICENSE", "fanout-defaults.example.json"]) {
+for (const f of ["SKILL.md", "README.md", "README.en.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"]) {
   const src = join(ROOT, f);
   if (existsSync(src)) cpSync(src, join(STAGE, f));
 }
@@ -70,18 +86,29 @@ if (existsSync(join(ROOT, "references"))) {
   cpSync(join(ROOT, "references"), join(STAGE, "references"), { recursive: true });
 }
 
-// 5. package.json
-const pkgPath = join(ROOT, "package.json");
-const current = existsSync(pkgPath)
-  ? JSON.parse(readFileSync(pkgPath, "utf8"))
-  : { version: "1.0.0" };
-const version = bump ? bumpPatch(current.version) : current.version;
+// 4.5 --dry-run + --bump：仓库里的 package.json 不改，但预览包里应该看到下一版号。
+// 只改暂存区的副本（它本来就是一次性的），不碰仓库文件。
+if (dryRun && version !== current.version) {
+  for (const f of ["README.md", "README.en.md"]) {
+    const p = join(STAGE, f);
+    if (!existsSync(p)) continue;
+    writeFileSync(
+      p,
+      readFileSync(p, "utf8").replace(/(<!-- AUTO:version -->)[\s\S]*?(<!-- \/AUTO:version -->)/g, `$1${version}$2`),
+    );
+  }
+  const cl = join(STAGE, "CHANGELOG.md");
+  if (existsSync(cl)) {
+    writeFileSync(cl, readFileSync(cl, "utf8").replace(/当前版本：`[^`]*`/, `当前版本：\`${version}\``));
+  }
+}
 
+// 6. package.json（版本号已在第 1 步定下）
 const pkg = {
   name: NAME,
   version,
   description:
-    "中英双语多通道检索 + 网页抓取 + 视频理解，pi 的搜索总入口（20+ 通道、额度记账、SSRF 防护、15 分钟缓存）",
+    "中英双语 27 通道检索 + 十档网页抓取 + 视频理解，pi 的搜索总入口（额度记账、SSRF 防护、15 分钟缓存）",
   type: "module",
   keywords: ["pi-package", "pi-extension", "pi-web", "search", "web-search", "scrape", "bilingual"],
   license: "MIT",
@@ -89,7 +116,7 @@ const pkg = {
   homepage: "https://github.com/DuanZGit/D-reach",
   repository: { type: "git", url: "git+https://github.com/DuanZGit/D-reach.git" },
   bugs: { url: "https://github.com/DuanZGit/D-reach/issues" },
-  files: ["plugin", "scripts", "references", "SKILL.md", "README.md", "LICENSE", "fanout-defaults.example.json"],
+  files: ["plugin", "scripts", "references", "SKILL.md", "README.md", "README.en.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"],
   pi: { extensions: ["./plugin/index.ts"] },
   peerDependencies: { "@earendil-works/pi-coding-agent": "*", typebox: "*" },
   peerDependenciesMeta: {
@@ -100,7 +127,7 @@ const pkg = {
 };
 writeFileSync(join(STAGE, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 
-// 6. 发布前自检：暂存区里不能有软链、不能有密钥
+// 7. 发布前自检：暂存区里不能有软链、不能有密钥
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   const p = join(dir, e.name);
   return e.isDirectory() ? walk(p) : [p];
@@ -121,11 +148,6 @@ for (const p of files) {
 
 const total = files.reduce((n, p) => n + readFileSync(p).length, 0);
 console.log(`${NAME}@${version} 打包完成：${files.length} 个文件，${(total / 1024).toFixed(0)} KB → ${STAGE}`);
-// --dry-run 不写回版本号：只预览会打成什么，仓库里的 package.json 保持干净
-if (!dryRun && existsSync(pkgPath) && JSON.parse(readFileSync(pkgPath, "utf8")).version !== version) {
-  writeFileSync(pkgPath, JSON.stringify({ ...current, version }, null, 2) + "\n");
-  console.log(`版本号已写回 package.json：${version}`);
-}
 
 if (dryRun) {
   console.log("--dry-run：跳过发布。检查用：npm pack --dry-run 或 ls .npm-build");
