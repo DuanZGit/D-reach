@@ -503,6 +503,31 @@ await test("12. 7 个工具在已中止的 signal 下不发起网络请求", asy
   return seen.join(" ");
 });
 
+await test("13. find 模式只回命中片段，不塞整段正文", async () => {
+  const mod = await jiti.import(join(REPO, "plugin/index.ts"));
+  const para =
+    "这是一段用来撑长正文的填充文字，反复出现，保证全文明显超过一次返回的上限，"
+    + "这样「有没有把 12000 字整段塞回去」才测得出差别。";
+  const body = Array.from({ length: 40 }, (_, i) => `${i + 1}. ${para}`).join("\n");
+  const tail = Array.from({ length: 40 }, (_, i) => `${i + 1}. 后段填充 ${para}`).join("\n");
+  const text = `${body}\nNEEDLE_${MARKER}\n${tail}`;
+  const meta = await mod.saveSnapshot("http://find-probe.invalid/doc", "integration-test", text, false);
+
+  const slim = await callTool("d_reach_fetch", { id: meta.id, find: `NEEDLE_${MARKER}` });
+  const slimText = textOf(slim);
+  A.has(slimText, `NEEDLE_${MARKER}`, "命中片段必须回传");
+  A.eq(slim.details?.returned, 0, "details.returned 应为 0（没展开正文）");
+  A.ok(slimText.length < 2500, `find 模式应瘦身，实际 ${slimText.length} 字`);
+  // 命中片段本身会带 ±600 字上下文，所以只断言「正文开头没被整段塞回来」
+  A.ok(slimText.length < 2500, `find 模式应瘦身，实际 ${slimText.length} 字`);
+  // 命中片段带 ±600 字上下文，但正文开头（第一段）不该被整段塞回来
+  A.hasNot(slimText, "1. 这是一段用来撑长正文", "find 模式不应回传正文开头");
+
+  const full = await callTool("d_reach_fetch", { id: meta.id });
+  A.ok(textOf(full).length > 4000, `不带 find 时仍要返回正文，实际 ${textOf(full).length} 字`);
+  return `find=${slimText.length} 字 / 全文=${textOf(full).length} 字`;
+});
+
 // ---------------------------------------------------------------- 收尾
 server.close();
 const failed = results.filter((r) => !r.ok);

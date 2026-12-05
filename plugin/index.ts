@@ -851,6 +851,7 @@ function searchCacheKey(parts: {
     domains: (parts.domains ?? [])
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean)
+      .sort()
       .join(","),
     detail: parts.detail ?? "brief",
   };
@@ -3151,13 +3152,24 @@ function cacheHeader(meta: StoredMeta): string {
 function renderBody(
   meta: StoredMeta,
   slice: Slice,
-  opts: { cached?: boolean; segments?: Array<{ offset: number; snippet: string }> } = {},
+  opts: {
+    cached?: boolean;
+    segments?: Array<{ offset: number; snippet: string }>;
+    /** find 模式：只给命中片段，不把 12000 字正文整段塞回去。 */
+    skipBody?: boolean;
+  } = {},
 ): string {
   const head = [
     EXTERNAL_BEGIN(meta.url),
     `来源：${meta.via} · 全文 ${meta.chars} 字符 · id=${meta.id}`,
-    `本次返回：offset ${slice.offset}–${slice.offset + slice.text.length}`,
   ];
+  if (opts.skipBody) {
+    head.push(
+      `本次只返回命中片段（正文 ${meta.chars} 字未展开；要读正文用 id=${meta.id} offset=0）`,
+    );
+  } else {
+    head.push(`本次返回：offset ${slice.offset}–${slice.offset + slice.text.length}`);
+  }
   if (opts.cached) head.push(cacheHeader(meta));
   const tail: string[] = [];
   if (slice.next !== null) {
@@ -3184,7 +3196,7 @@ function renderBody(
   return [
     ...head,
     "",
-    slice.text,
+    ...(opts.skipBody ? [] : [slice.text]),
     ...(tail.length ? ["", ...tail] : []),
     ...segBlock,
     "",
@@ -3203,7 +3215,7 @@ const searchTool = defineTool({
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
     "profile=auto（默认）= 固定底座 tf+parallel+anysearch+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
-    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu 口碑 / wiki / qianfan,zhihuall / langsearch / serper / youcom 按需快搜）。" +
+    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu,zhihuall,zhihuhot,zhida 口碑 / wiki / qianfan / langsearch / serper / youcom 按需快搜）。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
@@ -3547,11 +3559,16 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
       const segments = params.find
         ? findSegments(snap.text, params.find)
         : undefined;
+      // 只给 find 不给 offset = 纯查找：命中就用片段回答，不再附 12000 字正文。
+      const skipBody =
+        params.find !== undefined &&
+        params.offset === undefined &&
+        (segments?.length ?? 0) > 0;
       return {
         content: [
           {
             type: "text" as const,
-            text: renderBody(snap.meta, slice, { cached, segments }),
+            text: renderBody(snap.meta, slice, { cached, segments, skipBody }),
           },
         ],
         details: {
@@ -3560,7 +3577,7 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
           via: snap.meta.via,
           chars: snap.meta.chars,
           offset: slice.offset,
-          returned: slice.text.length,
+          returned: skipBody ? 0 : slice.text.length,
           nextOffset: slice.next,
           cached,
           fetchedAt: snap.meta.fetched_iso,
@@ -4037,9 +4054,14 @@ const socialTool = defineTool({
     const platforms = params.platform
       ? [params.platform]
       : (["bili", "xhs"] as SocialPlatform[]);
-    let probes: Awaited<ReturnType<typeof probeSocial>>[];
+    const searching = Boolean(params.query);
+    // 只搜索时不必先体检：B站公开搜索免登录，XHS 的登录错误由 CLI 自己报，
+    // 多跑一次 CLI 只为了拿一行状态是浪费。
+    let probes: Awaited<ReturnType<typeof probeSocial>>[] = [];
     try {
-      probes = await Promise.all(platforms.map((p) => probeSocial(p, signal)));
+      if (!searching) {
+        probes = await Promise.all(platforms.map((p) => probeSocial(p, signal)));
+      }
     } catch (e) {
       if (isAborted(e, signal)) {
         return {
@@ -4078,22 +4100,11 @@ const socialTool = defineTool({
       };
     }
 
-    // 搜索前不要求探测登录态：B站公开搜索免登录，国内版 XHS 搜索由 CLI 返回登录状态错误。
-    const target = probes.find((p) => p.platform === params.platform);
-    if (!target) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `${lines.join("\n")}\n\n登录态不可用，换个通道或先修登录态再搜。`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
+    // 不指定 platform 也能直接搜：默认 B站（公开搜索免登录）；要小红书请显式给 platform=xhs。
+    const targetPlatform: SocialPlatform = params.platform ?? "bili";
     const n = Math.min(Math.max(params.limit ?? 8, 1), 20);
-    const meta = SOCIAL[target.platform];
+    const meta = SOCIAL[targetPlatform];
+    const note = params.platform ? "" : "（未指定 platform，默认走 B站）\n\n";
     try {
       const { stdout } = await runCommand(
         meta.bin,
@@ -4107,7 +4118,7 @@ const socialTool = defineTool({
       let rendered = stdout.trim();
       try {
         const parsed = JSON.parse(rendered) as { data?: any; result?: any };
-        rendered = renderSocial(target.platform, parsed);
+        rendered = renderSocial(targetPlatform, parsed);
       } catch {
         if (rendered.length > 12_000) {
           rendered = `${rendered.slice(0, 12_000)}\n…（已截断）`;
@@ -4117,10 +4128,10 @@ const socialTool = defineTool({
         content: [
           {
             type: "text",
-            text: `[${SOCIAL_LABEL[target.platform]}] 搜索「${params.query}」\n\n${rendered}`,
+            text: `${note}[${SOCIAL_LABEL[targetPlatform]}] 搜索「${params.query}」\n\n${rendered}`,
           },
         ],
-        details: { platform: target.platform, query: params.query, limit: n },
+        details: { platform: targetPlatform, query: params.query, limit: n },
       };
     } catch (e) {
       if (isAborted(e, signal)) {
@@ -4134,8 +4145,8 @@ const socialTool = defineTool({
           {
             type: "text",
             text:
-              `[${SOCIAL_LABEL[target.platform]}] 搜索失败：${e instanceof Error ? e.message.slice(0, 200) : "未知"}。` +
-              `\n如果是风控/限流，隔几分钟再试；登录态问题是另一类，先跑 d_reach_social 体检。`,
+              `[${SOCIAL_LABEL[targetPlatform]}] 搜索失败：${e instanceof Error ? e.message.slice(0, 200) : "未知"}。` +
+              `\n如果是风控/限流，隔几分钟再试；想看登录态就不传 query 跑一次 d_reach_social。`,
           },
         ],
         isError: true,
