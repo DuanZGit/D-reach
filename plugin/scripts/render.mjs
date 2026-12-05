@@ -5,19 +5,158 @@
  * 为什么单独一个进程：扩展由 pi 用 TS 加载，直接 import playwright 会撞模块解析；
  * 起子进程最省事，也让「没装 playwright」变成可判定的 fail class 而不是崩溃。
  *
- * 用法：node render.mjs <url>
+ * 用法：node render.mjs <url> [--allow-private]
  * 输出：单行 JSON { ok, text, html, chars, lines, avgLine, linkDen, finalUrl, ms, err }
  *   - text 是正文（优先 article/main/#js_content，退回 body.innerText），保留换行
  *   - html 只截前 200KB，够做站点标记判定
  *   - lines / avgLine / linkDen 是「骨架页」判据，调用方据此拒绝假装成功
  *   - finalUrl 是跳转后的真实地址，登录墙（passport./login./sso.）靠它识别
  */
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 
-const url = process.argv[2];
+const argv = process.argv.slice(2);
+const allowPrivate = argv.includes("--allow-private");
+const url = argv.find((a) => !a.startsWith("--"));
 if (!url) {
   console.log(JSON.stringify({ ok: false, err: "no_url" }));
   process.exit(0);
+}
+
+function normalizeHost(hostname) {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+}
+
+function parseIPv4(ip) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
+function ipv4IsPrivate(n) {
+  const [a, b, c] = n;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 88 && c === 99) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function ipv6Bytes(ip) {
+  let s = ip.toLowerCase().replace(/%.*$/, "");
+  if (s.includes(".")) {
+    const idx = s.lastIndexOf(":");
+    const v4 = parseIPv4(s.slice(idx + 1));
+    if (!v4) return null;
+    s =
+      s.slice(0, idx + 1) +
+      ((v4[0] << 8) | v4[1]).toString(16) +
+      ":" +
+      ((v4[2] << 8) | v4[3]).toString(16);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 && head.length !== 8) return null;
+  if (missing < 0) return null;
+  const groups = [
+    ...head,
+    ...Array(halves.length === 2 ? missing : 0).fill("0"),
+    ...tail,
+  ];
+  if (groups.length !== 8) return null;
+  const out = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    const v = parseInt(g, 16);
+    out.push(v >> 8, v & 0xff);
+  }
+  return out;
+}
+
+function ipv6IsPrivate(b) {
+  if (b.every((x) => x === 0)) return true;
+  if (b.slice(0, 15).every((x) => x === 0) && b[15] === 1) return true;
+  if (b.slice(0, 10).every((x) => x === 0) && b[10] === 0xff && b[11] === 0xff)
+    return ipv4IsPrivate(b.slice(12));
+  if (b.slice(0, 12).every((x) => x === 0)) return ipv4IsPrivate(b.slice(12));
+  if (
+    b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b &&
+    b.slice(4, 12).every((x) => x === 0)
+  )
+    return ipv4IsPrivate(b.slice(12));
+  if ((b[0] & 0xfe) === 0xfc) return true;
+  if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true;
+  if (b[0] === 0xff) return true;
+  if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return true;
+  if (b.slice(0, 8).every((x) => x === 0) && b[8] === 1 && b.slice(9).every((x) => x === 0))
+    return true;
+  return false;
+}
+
+function isPrivateIp(ip) {
+  const v4 = parseIPv4(ip);
+  if (v4) return ipv4IsPrivate(v4);
+  if (ip.includes(":")) {
+    const bytes = ipv6Bytes(ip);
+    return bytes ? ipv6IsPrivate(bytes) : false;
+  }
+  return false;
+}
+
+function isBlockedHostname(host) {
+  const h = normalizeHost(host);
+  return (
+    !h ||
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h.endsWith(".home.arpa")
+  );
+}
+
+/** 校验请求 URL 是否允许发起：禁非 http(s)，未放行私网时拦截内网主机与 DNS 解析到的内网 IP。 */
+async function checkRequestTarget(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return "目标 URL 非法";
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    return `协议不被允许（${u.protocol}）`;
+  }
+  if (allowPrivate) return null;
+  const host = normalizeHost(u.hostname);
+  if (isBlockedHostname(host)) {
+    return `内网/本机主机名被拦截（${host || "empty"}）`;
+  }
+  if (isIP(host)) {
+    return isPrivateIp(host) ? `内网/保留 IP 被拦截（${host}）` : null;
+  }
+  try {
+    const addrs = await lookup(host, { all: true, verbatim: true });
+    const priv = addrs.find((a) => isPrivateIp(a.address));
+    if (priv) {
+      return `域名 ${host} 解析到内网地址（${priv.address}），已拦截`;
+    }
+  } catch {
+    // DNS 失败交给浏览器自然报错，不伪造 SSRF
+  }
+  return null;
 }
 
 const UA =
@@ -168,7 +307,13 @@ async function iframeText(page) {
 
 const t0 = Date.now();
 let browser;
+let blockedReason = "";
 try {
+  const initialBlock = await checkRequestTarget(url);
+  if (initialBlock) {
+    blockedReason = initialBlock;
+    throw new Error(`SSRF_BLOCKED: ${initialBlock}`);
+  }
   const chromium = await loadChromium();
   browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({
@@ -178,6 +323,18 @@ try {
     extraHTTPHeaders: { "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
   });
   const page = await ctx.newPage();
+  await page.route("**/*", async (route) => {
+    const req = route.request();
+    const reason = await checkRequestTarget(req.url());
+    if (reason) {
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+        blockedReason = reason;
+      }
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
   const resp = await page.goto(url, {
     waitUntil: "domcontentloaded",
     timeout: TIMEOUT_MS,
@@ -225,9 +382,11 @@ try {
 } catch (e) {
   const msg = e instanceof Error ? e.message.slice(0, 200) : String(e);
   // PDF/图片直链：chromium 不渲染，它直接开始下载
-  const err = /Download is starting/i.test(msg)
-    ? "NOT_A_PAGE: 直接下载，不是网页"
-    : msg;
+  const err = blockedReason
+    ? `SSRF_BLOCKED: ${blockedReason}`
+    : /Download is starting/i.test(msg)
+      ? "NOT_A_PAGE: 直接下载，不是网页"
+      : msg;
   console.log(JSON.stringify({ ok: false, err, ms: Date.now() - t0 }));
 } finally {
   if (browser) await browser.close().catch(() => {});

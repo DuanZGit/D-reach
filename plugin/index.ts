@@ -13,30 +13,39 @@
  * 所有检索/记账逻辑仍在 skill 的 scripts/ 里，插件不复制一份。
  */
 
-import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { registerPwaTools, routeSpecialUrl } from "./pwa.ts";
+import {
+  abortedError,
+  atomicWriteFile,
+  fetchTextWithTimeout,
+  isAborted,
+  runCommand,
+  summarizeQuotaAndHealth,
+  withFileLock,
+} from "./runtime.ts";
 
-const run = promisify(execFile);
-// 脚本目录解析：先用扩展自身 scripts/（内为指向 skill 的软链，一处真源），
-// 再回退到历史路径 ~/.agents/skills/d-reach。写死单一历史路径会在
-// 技能实际装在 ~/.pi/agent/skills 时报 ENOENT，四个工具全废。
+// 脚本目录解析：优先仓库自带 scripts/，其次扩展自身 scripts/（npm 包/软链），
+// 再回退到历史路径 ~/.agents/skills/d-reach。
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SKILL_DIR = existsSync(join(HERE, "scripts", "fanout.sh"))
-  ? HERE
-  : join(homedir(), ".agents/skills/d-reach");
+const SKILL_DIR = process.env.D_REACH_SKILL_DIR
+  ? process.env.D_REACH_SKILL_DIR
+  : existsSync(join(HERE, "..", "scripts", "fanout.sh"))
+    ? join(HERE, "..")
+    : existsSync(join(HERE, "scripts", "fanout.sh"))
+      ? HERE
+      : join(homedir(), ".agents/skills/d-reach");
 const FANOUT = join(SKILL_DIR, "scripts", "fanout.sh");
 const KEY_SH = join(SKILL_DIR, "scripts", "load_key.sh");
 const PROBE = join(SKILL_DIR, "scripts", "quota_probe.py");
@@ -45,8 +54,18 @@ const PDF2TEXT = join(HERE, "scripts", "pdf2text.py");
 const MCP_CALL = join(SKILL_DIR, "scripts", "mcp_call.py");
 const PARALLEL_MCP = "https://mcp.parallel.ai/mcp";
 const DATA_DIR = join(homedir(), ".agent-reach");
-const DEFAULTS_FILE = process.env.D_REACH_DEFAULTS_FILE || join(DATA_DIR, "fanout-defaults.json");
+const defaultsFilePath = () =>
+  process.env.D_REACH_DEFAULTS_FILE || join(DATA_DIR, "fanout-defaults.json");
+const deadFilePath = () =>
+  process.env.D_REACH_DEAD_FILE || join(DATA_DIR, "fetch-dead.json");
+const quotaFilePath = () =>
+  process.env.D_REACH_QUOTA_FILE || join(DATA_DIR, "quota.json");
+const healthFilePath = () =>
+  process.env.D_REACH_HEALTH || join(DATA_DIR, "channels.json");
+const storeDirPath = () =>
+  process.env.D_REACH_STORE_DIR || join(DATA_DIR, "fetch-store");
 const LAST_RUN = join(DATA_DIR, "last-run.md");
+const REWRITE_TIMEOUT_MS = 15_000;
 const SEARCH_CACHE_TTL_MS = 15 * 60_000;
 const SEARCH_CACHE_KEEP_MS = 60 * 60_000;
 const FANOUT_TIMEOUT_MS = 200_000;
@@ -167,24 +186,65 @@ const CHANNEL_MENU: [string, string][] = [
   ["gh", "GitHub — 找开源项目、仓库、轮子"],
   ["xhs", "国内版 XHS — 真实体验、种草、避坑、生活决策（需登录）"],
   ["bili", "B站 — 视频实测、教程、评测"],
-  ["youcom", "通用快搜"],
+  ["youcom", "通用快搜（按需；配 YOU_API_KEY 走官方付费 REST / 无 key 兜底 MCP）"],
   ["anysearch", "垂直专库（法律/医疗/金融）"],
 ];
 
 const VALID_CHANNELS = CHANNEL_MENU.map(([k]) => k);
 
-async function defaultChannelAllowlist(): Promise<{
+/**
+ * 路由清单（--list --json）的进程内缓存。
+ *
+ * 每次 auto 检索都会读一次启用清单；实测一次 `bash fanout.sh --list --json` 要 ~45ms，
+ * 其中几乎全是 bash + python 启动开销，与清单内容无关。这里按「脚本/注册表/默认配置的
+ * mtime+size」做失效判断：改过任何一处就重读，没改就一直复用。
+ * D_REACH_ROUTE_CACHE_MS=0 可关掉（测试/排查用）。
+ */
+const ROUTE_CACHE_TTL_MS = (() => {
+  const raw = Number(process.env.D_REACH_ROUTE_CACHE_MS ?? "30000");
+  return Number.isFinite(raw) && raw >= 0 ? raw : 30_000;
+})();
+let routeCache: { key: string; at: number; parsed: unknown } | null = null;
+
+function routeCacheKey(): string {
+  const paths = [FANOUT, join(dirname(FANOUT), "route_config.py"), defaultsFilePath()];
+  return paths
+    .map((path) => {
+      try {
+        const st = statSync(path);
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return "-";
+      }
+    })
+    .join("|");
+}
+
+async function defaultChannelAllowlist(signal?: AbortSignal): Promise<{
   enabledByDefault: string[];
   enabledForDeep: string[];
   knownChannels: string[];
   deepChannels: string[];
 }> {
-  const { stdout } = await run("bash", [FANOUT, "--list", "--json"], {
-    timeout: 15_000,
-    maxBuffer: 1 << 20,
-    env: { ...process.env, D_REACH_DEFAULTS_FILE: DEFAULTS_FILE },
-  });
-  const parsed = JSON.parse(stdout) as Record<string, unknown> | null;
+  const cacheKey = routeCacheKey();
+  const cacheable = ROUTE_CACHE_TTL_MS > 0;
+  let parsed: Record<string, unknown> | null = null;
+  if (cacheable && routeCache && routeCache.key === cacheKey
+      && Date.now() - routeCache.at < ROUTE_CACHE_TTL_MS) {
+    parsed = routeCache.parsed as Record<string, unknown> | null;
+  } else {
+    const { stdout } = await runCommand("bash", [FANOUT, "--list", "--json"], {
+      timeoutMs: 15_000,
+      maxBuffer: 1 << 20,
+      env: { ...process.env, D_REACH_DEFAULTS_FILE: defaultsFilePath() },
+      signal,
+    });
+    parsed = JSON.parse(stdout) as Record<string, unknown> | null;
+    if (cacheable && parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        && !(typeof parsed.defaults_error === "string" && parsed.defaults_error)) {
+      routeCache = { key: cacheKey, at: Date.now(), parsed };
+    }
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     throw new Error("D-Reach returned an invalid route config response");
   if (typeof parsed.defaults_error === "string" && parsed.defaults_error)
@@ -226,11 +286,11 @@ async function defaultChannelAllowlist(): Promise<{
  */
 const INTENT_MODEL = process.env.D_REACH_INTENT_MODEL || "";
 
-// auto 档的固定底座：免费的通用网页搜索，每轮都跑、中英各查一遍。
+// auto 档的固定底座：纯免费的通用网页搜索，每轮都跑、中英各查一遍。
 // 业内做法（Google AI Mode 的 query fan-out、ChatGPT/Claude 的 query rewrite、
 // Perplexity 的多子查询、SearXNG 的分类引擎组）都是「模型写检索词，后端固定」，
 // 模型不负责挑通用搜索引擎；所以这里底座写死，模型只补 0-3 个专项通道。
-const AUTO_BASE = ["tf", "parallel", "youcom", "anysearch", "tavily"];
+const AUTO_BASE = ["tf", "parallel", "anysearch", "tavily"];
 
 // 专项通道：站内/垂直库，只在问题需要时由模型挑；通用网页通道已在底座里，不进菜单
 const SPECIAL_MENU = CHANNEL_MENU.filter(([k]) => !AUTO_BASE.includes(k));
@@ -251,7 +311,8 @@ const ROUTE_PROMPT =
   "- 概念定义/人物/地名 → wiki\n" +
   "- 中文政策/本地生活/中文长尾 → qianfan,zhihuall\n" +
   "- 最新动态/新闻 → langsearch\n" +
-  "- 电商/本地商家/Google 才有的 → serper\n\n" +
+  "- 电商/本地商家/Google 才有的 → serper\n" +
+  "- 通用网页补充快搜（按需） → youcom\n\n" +
   "只输出三行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
   "中文：家用 NAS 选购 推荐 2026\n" +
   "英文：best home NAS 2026 buying guide\n" +
@@ -316,7 +377,9 @@ function parseChinese(text: string): string {
 async function rewriteQuery(
   query: string,
   ctx: unknown,
+  signal?: AbortSignal,
 ): Promise<{ zh: string; en: string; extra: string[] } | null> {
+  if (signal?.aborted) throw abortedError();
   const reg = (ctx as { modelRegistry?: any })?.modelRegistry;
   const dbg = async (m: string) => {
     try {
@@ -346,6 +409,11 @@ async function rewriteQuery(
   }
 
   let raw = "";
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort(abortedError());
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => ctrl.abort(new Error("rewriteQuery timeout")), REWRITE_TIMEOUT_MS);
+  timer.unref?.();
   try {
     const res = await reg.complete(
       model,
@@ -355,12 +423,15 @@ async function rewriteQuery(
             role: "user",
             // 全部指令放 user：pi 的 complete 会叠加自己的默认 system 提示，
             // system 里的约束实测被冲淡过两次（先回正文、后回 "search"）。
-            content: `${ROUTE_PROMPT}\n\n搜索意图：${query}\n\n只输出那三行，不要回答这个问题。`,
+            content: `${ROUTE_PROMPT}\n\n搜索意图：${query.slice(0, 500)}\n\n只输出那三行，不要回答这个问题。`,
           },
         ],
       },
-      { maxTokens: 160, temperature: 0 },
+      { maxTokens: 160, temperature: 0, signal: ctrl.signal },
     );
+    if (signal?.aborted || (res?.stopReason === "aborted" && signal?.aborted)) {
+      throw abortedError();
+    }
     raw = Array.isArray(res?.content)
       ? res.content
           .filter((c: any) => c?.type === "text")
@@ -368,9 +439,14 @@ async function rewriteQuery(
           .join(" ")
       : String(res?.content ?? "");
   } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     await dbg(`选路调用异常：${err instanceof Error ? err.message : String(err)}`);
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
+  if (signal?.aborted) throw abortedError();
 
   const extra = parseChannels(raw);
   const zh = parseChinese(raw);
@@ -641,7 +717,7 @@ async function runFanout(
   let extra: string[] = [];
   let rewritten = false;
   if (!zh || !en || (!on && profile === "auto")) {
-    const r = await rewriteQuery(query, ctx);
+    const r = await rewriteQuery(query, ctx, signal);
     if (r) {
       rewritten = true;
       zh = zh || r.zh;
@@ -649,6 +725,7 @@ async function runFanout(
       extra = r.extra;
     }
   }
+  if (signal?.aborted) throw abortedError();
   const isZh = /[\u4e00-\u9fff]/.test(query);
   if (!zh && isZh) zh = query;
   if (!en && !isZh) en = query;
@@ -667,7 +744,8 @@ async function runFanout(
     unclear = !rewritten && !extra.length;
   }
   if (!explicitChannels && on) {
-    const defaults = await defaultChannelAllowlist();
+    const defaults = await defaultChannelAllowlist(signal);
+    if (signal?.aborted) throw abortedError();
     const known = on
       .split(",")
       .map((value) => value.trim())
@@ -710,20 +788,8 @@ async function runFanout(
   return { md: stdout, secs: (Date.now() - t0) / 1000, on, why, unclear, warn, zh, en };
 }
 
-/** 被 abort 时统一抛这个；execute 里据此返回「已中止」，不写缓存。 */
-function abortedError(): Error {
-  const err = new Error("已中止");
-  err.name = "AbortError";
-  return err;
-}
-
-function isAborted(err: unknown, signal?: AbortSignal): boolean {
-  return signal?.aborted === true || (err instanceof Error && err.name === "AbortError");
-}
-
 /**
- * 跑 fanout.sh，保留 execFile 的 stdout/stderr 收集与 8MB maxBuffer 语义，
- * 但改成 detached 子进程：fanout 是新进程组的组长，abort/超时时杀整个进程组，
+ * 跑 fanout.sh：使用 detached 进程组运行，abort/超时时按 -pid 杀整组，
  * 连带 curl、python 这些孙进程一起终止，不会留下孤儿在后台继续跑。
  */
 function runFanoutProcess(
@@ -731,104 +797,12 @@ function runFanoutProcess(
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(abortedError());
-      return;
-    }
-    const child = spawn("bash", args, {
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env,
-    });
-    const outChunks: Buffer[] = [];
-    const errChunks: Buffer[] = [];
-    let outBytes = 0;
-    let errBytes = 0;
-    let killed: "abort" | "timeout" | "maxBuffer" | "" = "";
-    let settled = false;
-    let killTimer: NodeJS.Timeout | undefined;
-    let timeTimer: NodeJS.Timeout | undefined;
-
-    // 负的 pid = 整个进程组；组已不存在时 ESRCH，忽略即可
-    const killGroup = (sig: NodeJS.Signals) => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, sig);
-      } catch {}
-    };
-    const terminate = (why: "abort" | "timeout" | "maxBuffer") => {
-      if (killed || settled) return;
-      killed = why;
-      killGroup("SIGTERM");
-      // 2 秒还活着（比如 python 正在收尾）就 SIGKILL 整个组。
-      // 定时器不 unref：即使 bash 已经先退出、close 已触发，也要保证这颗
-      // 「补刀」真的落地，否则忽略 SIGTERM 的孙进程会变成孤儿。
-      killTimer = setTimeout(() => killGroup("SIGKILL"), 2000);
-    };
-    const onAbort = () => terminate("abort");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    timeTimer = setTimeout(() => terminate("timeout"), FANOUT_TIMEOUT_MS);
-    timeTimer.unref?.();
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      outBytes += chunk.length;
-      if (outBytes > FANOUT_MAX_BUFFER) {
-        terminate("maxBuffer");
-        return;
-      }
-      outChunks.push(chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (errBytes >= FANOUT_MAX_BUFFER) return;
-      errBytes += chunk.length;
-      errChunks.push(chunk);
-    });
-
-    const cleanup = () => {
-      if (timeTimer) clearTimeout(timeTimer);
-      // 终止流程里的 SIGKILL 补刀不能取消：close 只代表 bash 退了，
-      // 进程组里可能还有 curl/python 在跑。
-      if (killTimer && !killed) clearTimeout(killTimer);
-      signal?.removeEventListener("abort", onAbort);
-    };
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (killed === "abort") {
-        reject(abortedError());
-        return;
-      }
-      if (killed === "timeout") {
-        reject(
-          new Error(`d-reach 检索超时（${FANOUT_TIMEOUT_MS / 1000}s），已终止进程组`),
-        );
-        return;
-      }
-      if (killed === "maxBuffer") {
-        reject(new Error("stdout maxBuffer length exceeded"));
-        return;
-      }
-      const stdout = Buffer.concat(outChunks).toString("utf8");
-      const stderr = Buffer.concat(errChunks).toString("utf8");
-      if (code !== 0) {
-        // 与 execFile 的报错形状保持一致（execute 里只取前 300 字符）
-        reject(
-          new Error(
-            `Command failed: bash ${args.join(" ")}\n${stderr}`.trimEnd(),
-          ),
-        );
-        return;
-      }
-      resolve({ stdout, stderr });
-    });
+  return runCommand("bash", args, {
+    env,
+    signal,
+    timeoutMs: FANOUT_TIMEOUT_MS,
+    maxBuffer: FANOUT_MAX_BUFFER,
+    timeoutMessage: `d-reach 检索超时（${FANOUT_TIMEOUT_MS / 1000}s），已终止进程组`,
   });
 }
 
@@ -907,10 +881,9 @@ async function writeSearchCache(
   const dir = searchCacheDir();
   try {
     await mkdir(dir, { recursive: true });
-    await writeFile(
+    await atomicWriteFile(
       join(dir, `${key}.json`),
       JSON.stringify({ ...entry, ts: Date.now() }),
-      "utf8",
     );
     const cutoff = Date.now() - SEARCH_CACHE_KEEP_MS;
     for (const name of await readdir(dir)) {
@@ -918,7 +891,9 @@ async function writeSearchCache(
       const file = join(dir, name);
       try {
         if ((await stat(file)).mtimeMs < cutoff) await unlink(file);
-      } catch {}
+      } catch {
+        // 单个缓存文件删不掉不影响本轮检索，下一轮还会再试
+      }
     }
   } catch {
     // 缓存写失败不影响检索结果
@@ -926,19 +901,24 @@ async function writeSearchCache(
 }
 
 async function persist(md: string, tag: string): Promise<string> {
-  await mkdir(DATA_DIR, { recursive: true });
-  await writeFile(LAST_RUN, `<!-- ${tag} -->\n${md}`, "utf8");
-  return LAST_RUN;
+  const dst = process.env.D_REACH_LAST_RUN || LAST_RUN;
+  await atomicWriteFile(dst, `<!-- ${tag} -->\n${md}`);
+  return dst;
 }
 
 // ---------------------------------------------------------------- 抓 URL
 
 /** 走 load_key.sh 拿 key，与整个技能同一条查找链 */
-async function loadKey(name: string): Promise<string | null> {
+async function loadKey(name: string, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) throw abortedError();
   try {
-    const { stdout } = await run("sh", [KEY_SH, name, ""], { timeout: 8000 });
+    const { stdout } = await runCommand("sh", [KEY_SH, name, ""], {
+      timeoutMs: 8000,
+      signal,
+    });
     return stdout.trim() || null;
-  } catch {
+  } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     return null;
   }
 }
@@ -1112,7 +1092,6 @@ function contentIsReal(text: string): { cls: FailClass; detail: string } | null 
 // 同一个站点上一轮已经确认「要登录 / 撞风控 / 付费墙」，下一轮不必把这套通道再捶一遍。
 // 照 Agent-Reach 的后端暂停：只记确定性结论、带 6 小时时效、站点一旦抓通就清空。
 // 只按主机名记 —— 登录态和风控是站点级，不是单页级。
-const DEAD_FILE = join(homedir(), ".agent-reach", "fetch-dead.json");
 const DEAD_TTL = 6 * 3600 * 1000;
 const DEAD_CLS: FailClass[] = ["login", "antibot", "paywall"];
 
@@ -1124,12 +1103,32 @@ function hostOf(url: string): string {
   }
 }
 
+function pruneDeadMap(
+  all: Record<string, Record<string, { cls?: string; at?: number }>>,
+  nowMs: number,
+): Record<string, Record<string, { cls: string; at: number }>> {
+  const cleaned: Record<string, Record<string, { cls: string; at: number }>> = {};
+  for (const [host, stages] of Object.entries(all)) {
+    if (!stages || typeof stages !== "object" || Array.isArray(stages)) continue;
+    const kept: Record<string, { cls: string; at: number }> = {};
+    for (const [stage, rec] of Object.entries(stages)) {
+      if (!rec || typeof rec !== "object") continue;
+      if (!DEAD_CLS.includes(rec.cls as FailClass)) continue;
+      const at = typeof rec.at === "number" ? rec.at : 0;
+      if (nowMs - at >= DEAD_TTL) continue;
+      kept[stage] = { cls: rec.cls as string, at };
+    }
+    if (Object.keys(kept).length) cleaned[host] = kept;
+  }
+  return cleaned;
+}
+
 async function loadDead(url: string): Promise<Map<string, FailClass>> {
   const host = hostOf(url);
   const out = new Map<string, FailClass>();
   if (!host) return out;
   try {
-    const all = JSON.parse(await readFile(DEAD_FILE, "utf8")) as Record<
+    const all = JSON.parse(await readFile(deadFilePath(), "utf8")) as Record<
       string,
       Record<string, { cls?: string; at?: number }>
     >;
@@ -1147,16 +1146,20 @@ async function loadDead(url: string): Promise<Map<string, FailClass>> {
 async function saveDead(url: string, stage: string, cls: FailClass): Promise<void> {
   const host = hostOf(url);
   if (!host || !DEAD_CLS.includes(cls)) return;
+  const deadPath = deadFilePath();
   try {
-    let all: Record<string, Record<string, { cls: string; at: number }>> = {};
-    try {
-      all = JSON.parse(await readFile(DEAD_FILE, "utf8"));
-    } catch {
-      /* 首次写入 */
-    }
-    all[host] = { ...(all[host] ?? {}), [stage]: { cls, at: Date.now() } };
-    await mkdir(dirname(DEAD_FILE), { recursive: true });
-    await writeFile(DEAD_FILE, JSON.stringify(all, null, 2), "utf8");
+    await withFileLock(deadPath, async () => {
+      let rawAll: Record<string, Record<string, { cls?: string; at?: number }>> = {};
+      try {
+        rawAll = JSON.parse(await readFile(deadPath, "utf8"));
+      } catch {
+        /* 首次写入 */
+      }
+      const nowMs = Date.now();
+      const all = pruneDeadMap(rawAll, nowMs);
+      all[host] = { ...(all[host] ?? {}), [stage]: { cls, at: nowMs } };
+      await atomicWriteFile(deadPath, JSON.stringify(all, null, 2));
+    });
   } catch {
     /* 记账失败不影响抓取 */
   }
@@ -1165,11 +1168,22 @@ async function saveDead(url: string, stage: string, cls: FailClass): Promise<voi
 async function clearDead(url: string): Promise<void> {
   const host = hostOf(url);
   if (!host) return;
+  const deadPath = deadFilePath();
   try {
-    const all = JSON.parse(await readFile(DEAD_FILE, "utf8")) as Record<string, unknown>;
-    if (!(host in all)) return;
-    delete all[host];
-    await writeFile(DEAD_FILE, JSON.stringify(all, null, 2), "utf8");
+    await withFileLock(deadPath, async () => {
+      let rawAll: Record<string, Record<string, { cls?: string; at?: number }>> = {};
+      try {
+        rawAll = JSON.parse(await readFile(deadPath, "utf8"));
+      } catch {
+        return;
+      }
+      const nowMs = Date.now();
+      const all = pruneDeadMap(rawAll, nowMs);
+      const hadHost = host in rawAll;
+      delete all[host];
+      if (!hadHost && Object.keys(all).length === Object.keys(rawAll).length) return;
+      await atomicWriteFile(deadPath, JSON.stringify(all, null, 2));
+    });
   } catch {
     /* ignore */
   }
@@ -1875,28 +1889,76 @@ interface CurlHop {
  * 刻意不用 -L：跳转由 curlFollow 自己跟，每一跳都要重新做内网校验，
  * 否则一个公网 URL 302 到 127.0.0.1 就把本机服务读出来了。
  */
+function curlResolveArgs(rawUrl: string, targetInfo?: TargetInfo): string[] {
+  if (!targetInfo || isIP(targetInfo.host) || targetInfo.addresses.length === 0) return [];
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return [];
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return [];
+  const port = u.port || (u.protocol === "https:" ? "443" : "80");
+  const addrs = targetInfo.addresses.map((ip) => {
+    const clean = ip.replace(/%.*$/, "");
+    return clean.includes(":") ? `[${clean}]` : clean;
+  });
+  return ["--resolve", `${targetInfo.host}:${port}:${addrs.join(",")}`];
+}
+
+/** 只允许 http/https，且跳转目标也只能是 http/https：本机 curl 默认开着 file/gopher/ftp/dict。 */
+const CURL_PROTO_ARGS = ["--proto", "=http,https", "--proto-redir", "=http,https"];
+
+async function inspectHopUrl(rawUrl: string): Promise<TargetInfo> {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new StageFail("network", `跳转目标 URL 非法：${rawUrl.slice(0, 120)}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new StageFail("network", `跳转协议不被允许：${u.protocol}`);
+  }
+  try {
+    return await inspectTarget(rawUrl);
+  } catch (e) {
+    if (e instanceof BlockedTarget) {
+      throw new StageFail("network", `跳转被拦下：${e.message}`);
+    }
+    throw new StageFail(
+      "network",
+      `跳转地址校验失败：${e instanceof Error ? e.message.slice(0, 120) : String(e)}`,
+    );
+  }
+}
+
 async function curlOnce(
   target: string,
   extraArgs: string[],
   outFile: string,
+  signal?: AbortSignal,
+  targetInfo?: TargetInfo,
 ): Promise<CurlHop> {
-  const { stdout } = await run(
+  const resolveArgs = curlResolveArgs(target, targetInfo);
+  const { stdout } = await runCommand(
     "curl",
     [
       "-s",
       "--compressed",
+      ...CURL_PROTO_ARGS,
       "--max-time",
       "15",
       "-o",
       outFile,
       "-A",
       UA,
+      ...resolveArgs,
       ...extraArgs,
       "-w",
       `\n${HTTP_MARK}%{http_code}\t%{content_type}\t%{redirect_url}\t%header{retry-after}`,
       target,
     ],
-    { maxBuffer: 1 << 20, timeout: 25_000 },
+    { maxBuffer: 1 << 20, timeoutMs: 25_000, signal },
   );
   const cut = stdout.lastIndexOf(HTTP_MARK);
   const meta = cut < 0 ? "" : stdout.slice(cut + HTTP_MARK.length);
@@ -1924,29 +1986,37 @@ async function curlFollow(
    * cookie 档用它把 Cookie 限制在匹配域名内 —— 公网跳到第三方（或跳到 http）时不再带 cookie。
    */
   argsFor?: (target: string) => string[],
+  signal?: AbortSignal,
 ): Promise<{ hop: CurlHop; effective: string }> {
+  if (signal?.aborted) throw abortedError();
   let effective = start;
-  let hop = await curlOnce(effective, argsFor ? argsFor(effective) : extraArgs, outFile);
+  let hopInfo = await inspectHopUrl(effective);
+  if (hopInfo.isPrivate && !allowPrivate)
+    throw new StageFail("network", `地址被拦下：${blockedMessage(hopInfo)}`);
+  let hop = await curlOnce(effective, argsFor ? argsFor(effective) : extraArgs, outFile, signal, hopInfo);
   for (let n = 0; hop.status >= 300 && hop.status < 400 && hop.status !== 304; ) {
+    if (signal?.aborted) throw abortedError();
     if (!hop.redirect)
       throw new StageFail("network", `HTTP ${hop.status} 跳转但没给 Location`);
     if (++n > 5)
       throw new StageFail("network", "重定向超过 5 跳（可能是跳转环）");
     const next = hop.redirect;
-    const info = await inspectTarget(next).catch(() => null);
+    const info = await inspectHopUrl(next);
     // 只有显式 allow_private 时才允许跳进内网
-    if (info?.isPrivate && !allowPrivate)
+    if (info.isPrivate && !allowPrivate)
       throw new StageFail("network", `跳转被拦下：${blockedMessage(info)}`);
     effective = next;
-    hop = await curlOnce(effective, argsFor ? argsFor(effective) : extraArgs, outFile);
+    hopInfo = info;
+    hop = await curlOnce(effective, argsFor ? argsFor(effective) : extraArgs, outFile, signal, hopInfo);
   }
   return { hop, effective };
 }
 
-async function viaCurl(url: string, allowPrivate = false): Promise<Fetched | null> {
-  const tmp = join(tmpdir(), `dreach-curl-${process.pid}-${Date.now()}.body`);
+async function viaCurl(url: string, allowPrivate = false, signal?: AbortSignal): Promise<Fetched | null> {
+  if (signal?.aborted) throw abortedError();
+  const tmp = join(tmpdir(), `dreach-curl-${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}.body`);
   try {
-    const followed = await curlFollow(url, [], tmp, allowPrivate);
+    const followed = await curlFollow(url, [], tmp, allowPrivate, undefined, signal);
     const { status, ctype, retryAfter } = followed.hop;
     const effective = followed.effective;
 
@@ -1973,9 +2043,10 @@ async function viaCurl(url: string, allowPrivate = false): Promise<Fetched | nul
 
     // PDF：本机有 pymupdf，直接抽文字层。不做这一步就会得到上百万字符的乱码并被判成功。
     if (/application\/pdf/.test(ctype)) {
-      const { stdout: pdfOut } = await run("python3", [PDF2TEXT, tmp], {
+      const { stdout: pdfOut } = await runCommand("python3", [PDF2TEXT, tmp], {
         maxBuffer: 32 << 20,
-        timeout: 40_000,
+        timeoutMs: 40_000,
+        signal,
       });
       let parsed: {
         ok?: boolean;
@@ -2058,10 +2129,14 @@ async function viaCurl(url: string, allowPrivate = false): Promise<Fetched | nul
 async function viaPlaywright(
   url: string,
   allowPrivate = false,
+  signal?: AbortSignal,
 ): Promise<Fetched | null> {
-  const { stdout } = await run("node", [RENDER, url], {
+  if (signal?.aborted) throw abortedError();
+  const renderArgs = allowPrivate ? [RENDER, url, "--allow-private"] : [RENDER, url];
+  const { stdout } = await runCommand("node", renderArgs, {
     maxBuffer: 8 << 20,
-    timeout: 40_000,
+    timeoutMs: 40_000,
+    signal,
   });
   const line = stdout.trim().split("\n").pop() ?? "";
   let out: {
@@ -2080,6 +2155,8 @@ async function viaPlaywright(
     const err = out.err ?? "";
     // 没装 playwright 属于「本机不具备这一档」，不是这个站抓不到
     if (/找不到 playwright|Cannot find package/.test(err)) return null;
+    if (err.startsWith("SSRF_BLOCKED:"))
+      throw new StageFail("network", err.replace("SSRF_BLOCKED:", "").trim());
     // PDF/图片直链：浏览器只会弹下载，后面七档同样白跑
     if (err.startsWith("NOT_A_PAGE"))
       throw new StageFail("parse", err.replace("NOT_A_PAGE: ", ""), "binary");
@@ -2102,8 +2179,8 @@ async function viaPlaywright(
   // 浏览器自己跟跳转：公网 URL 302 到 127.0.0.1/内网时，页面已经抓回来了，
   // 必须在这里补一道校验，否则 SSRF 防护会被「先跳转再渲染」绕过。
   if (out.finalUrl && out.finalUrl !== url) {
-    const info = await inspectTarget(out.finalUrl).catch(() => null);
-    if (info?.isPrivate && !allowPrivate)
+    const info = await inspectHopUrl(out.finalUrl);
+    if (info.isPrivate && !allowPrivate)
       throw new StageFail("network", `跳转被拦下：${blockedMessage(info)}`);
   }
   // 渲染器会跟跳转走：被重定向到 passport./login. 这类域名就是明确的登录墙，
@@ -2129,8 +2206,8 @@ async function viaPlaywright(
   return { via: "Playwright 本地渲染", text, chars: text.length };
 }
 
-async function viaTinyfish(url: string): Promise<Fetched | null> {
-  const key = await loadKey("TINYFISH_API_KEY");
+async function viaTinyfish(url: string, signal?: AbortSignal): Promise<Fetched | null> {
+  const key = await loadKey("TINYFISH_API_KEY", signal);
   if (!key) return null;
   const endpoint = "https://agent.tinyfish.ai/mcp";
   const call = async (payload: unknown, sid?: string) => {
@@ -2140,14 +2217,28 @@ async function viaTinyfish(url: string): Promise<Fetched | null> {
       "X-API-Key": key,
     };
     if (sid) hdr["Mcp-Session-Id"] = sid;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: hdr,
-      body: JSON.stringify(payload),
-    });
+    let res: { status: number; headers: Headers; text: string };
+    try {
+      res = await fetchTextWithTimeout(
+        endpoint,
+        {
+          method: "POST",
+          headers: hdr,
+          body: JSON.stringify(payload),
+        },
+        30_000,
+        signal,
+      );
+    } catch (err) {
+      if (isAborted(err, signal)) throw abortedError();
+      if ((err as { code?: string })?.code === "ETIMEDOUT") {
+        throw new StageFail("network", "TinyFish fetch 请求超时（30s）");
+      }
+      throw err;
+    }
     return {
       sid: res.headers.get("mcp-session-id") ?? undefined,
-      body: await res.text(),
+      body: res.text,
     };
   };
   const init = await call({
@@ -2209,16 +2300,17 @@ async function viaTinyfish(url: string): Promise<Fetched | null> {
   return { via: "TinyFish fetch", text, chars: text.length };
 }
 
-async function viaJina(url: string): Promise<Fetched | null> {
-  const key = await loadKey("JINA_API_KEY");
+async function viaJina(url: string, signal?: AbortSignal): Promise<Fetched | null> {
+  const key = await loadKey("JINA_API_KEY", signal);
   const call = async (withKey: boolean) => {
     const hdr = ["-H", "X-Return-Format: markdown"];
     if (withKey && key) hdr.push("-H", `Authorization: Bearer ${key}`);
-    const { stdout } = await run(
+    const { stdout } = await runCommand(
       "curl",
       [
         "-sL",
         "--compressed",
+        ...CURL_PROTO_ARGS,
         "--max-time",
         "25",
         "-A",
@@ -2226,7 +2318,7 @@ async function viaJina(url: string): Promise<Fetched | null> {
         ...hdr,
         `https://r.jina.ai/${url}`,
       ],
-      { maxBuffer: 8 << 20, timeout: 30_000 },
+      { maxBuffer: 8 << 20, timeoutMs: 30_000, signal },
     );
     return stdout;
   };
@@ -2246,13 +2338,13 @@ async function viaJina(url: string): Promise<Fetched | null> {
   return { via: "Jina Reader", text, chars: text.length };
 }
 
-async function viaMarkdownNew(url: string): Promise<Fetched | null> {
+async function viaMarkdownNew(url: string, signal?: AbortSignal): Promise<Fetched | null> {
   // markdown.new：免费、无 key，返回格式与 Jina 几乎一致（Title / URL Source / Markdown Content）。
   // 价值在于 Jina 被限流或欠费时的等价备选，所以排在 Jina 之后。
-  const { stdout } = await run(
+  const { stdout } = await runCommand(
     "curl",
-    ["-sL", "--compressed", "--max-time", "30", "-A", UA, `https://markdown.new/${url}`],
-    { maxBuffer: 8 << 20, timeout: 35_000 },
+    ["-sL", "--compressed", ...CURL_PROTO_ARGS, "--max-time", "30", "-A", UA, `https://markdown.new/${url}`],
+    { maxBuffer: 8 << 20, timeoutMs: 35_000, signal },
   );
   const text = stripInlineMedia(stdout).trim();
   // 这个服务对抓不到的站会回一段自己的错误说明，不能当正文
@@ -2263,13 +2355,15 @@ async function viaMarkdownNew(url: string): Promise<Fetched | null> {
   return { via: "markdown.new", text, chars: text.length };
 }
 
-async function viaParallelFetch(url: string): Promise<Fetched | null> {
+async function viaParallelFetch(url: string, signal?: AbortSignal): Promise<Fetched | null> {
   // Parallel 免费 MCP（无 key、无账号）：web_fetch 返回带 excerpts 的正文。
   // 与 TinyFish 同为 hosted 服务，放在它后面作独立一路——两家索引不同，一方抽不出另一方可能行。
   const args = JSON.stringify({ urls: [url], allow_live_fetch: true });
-  const { stdout } = await run("python3", [MCP_CALL, PARALLEL_MCP, "web_fetch", args], {
+  const { stdout } = await runCommand("python3", [MCP_CALL, PARALLEL_MCP, "web_fetch", args], {
     maxBuffer: 8 << 20,
-    timeout: 50_000,
+    timeoutMs: 50_000,
+    env: { ...process.env, D_REACH_MCP_BUDGET: "45" },
+    signal,
   });
   const raw = stdout.trim();
   if (raw.startsWith("MCP_ERROR"))
@@ -2291,8 +2385,8 @@ async function viaParallelFetch(url: string): Promise<Fetched | null> {
   return { via: "Parallel fetch", text, chars: text.length };
 }
 
-async function viaBrightdata(url: string): Promise<Fetched | null> {
-  const key = await loadKey("BRIGHTDATA_APITOKEN");
+async function viaBrightdata(url: string, signal?: AbortSignal): Promise<Fetched | null> {
+  const key = await loadKey("BRIGHTDATA_APITOKEN", signal);
   if (!key) return null;
   // 必须用 format:"json"：raw+data_format:"markdown" 会把真实状态码覆盖成 200。
   // 实测 example.com/definitely-404-page —— json 档回 status_code:404，markdown 档回 200
@@ -2303,10 +2397,11 @@ async function viaBrightdata(url: string): Promise<Fetched | null> {
     format: "json",
     url,
   });
-  const { stdout } = await run(
+  const { stdout } = await runCommand(
     "curl",
     [
       "-sL",
+      ...CURL_PROTO_ARGS,
       "--max-time",
       "30",
       "-X",
@@ -2319,7 +2414,7 @@ async function viaBrightdata(url: string): Promise<Fetched | null> {
       "-d",
       body,
     ],
-    { maxBuffer: 8 << 20, timeout: 35_000 },
+    { maxBuffer: 8 << 20, timeoutMs: 35_000, signal },
   );
   const raw = stdout.trim();
   // 错误体不一定以 { 开头：residential 模式的 bad_endpoint 是裸文本，
@@ -2421,7 +2516,9 @@ function sliceBalancedDiv(html: string, from: number): string {
 async function viaWeixinDirect(
   url: string,
   allowPrivate = false,
+  signal?: AbortSignal,
 ): Promise<Fetched | null> {
+  if (signal?.aborted) throw abortedError();
   // 两种链都认：短链 `/s/<token>` 和长链 `/s?__biz=…&sn=…`（后者在历史文章、
   // 分享链接里更常见，只认 `/s/` 会让它们绕过专档、去走普通 curl
   // 判定落在 host 上而不是整串 URL：`https://evil.example/mp.weixin.qq.com/s/x`
@@ -2438,10 +2535,10 @@ async function viaWeixinDirect(
   // 微信的「总目录」类文章实测 8.8MB HTML（1152 条链接），而 execFile 的 maxBuffer
   // 上限是 8<<20，多一个字节就抛 `stdout maxBuffer length exceeded` —— 那是个普通 Error，
   // 会被归成「解析不出正文」，然后白降到 curl 档只拿到 1745 字（丢掉 1152 条链接）。
-  const tmp = join(tmpdir(), `dreach-wx-${process.pid}-${Date.now()}.body`);
+  const tmp = join(tmpdir(), `dreach-wx-${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}.body`);
   try {
     // 走 curlFollow 而不是 `curl -sL`：微信短链会 302，自动跟随就绕过了逐跳内网校验。
-    const followed = await curlFollow(url, [], tmp, allowPrivate);
+    const followed = await curlFollow(url, [], tmp, allowPrivate, undefined, signal);
     const status = followed.hop.status;
     if (status === 429 || status === 503)
       throw new StageFail("ratelimit", `HTTP ${status}（微信风控限流）`);
@@ -2492,14 +2589,14 @@ const COOKIE_SLOTS: Array<{ domain: string; slot: string; name: string }> = [
  *   https://feishu.cn.evil.example/         → 命中
  * 两者都会把用户飞书 cookie 发给攻击者。cookie 只在对应域名下有值，判定必须落在 host 上。
  */
-function hostMatchesDomain(rawUrl: string, domain: string): boolean {
+function hostMatchesDomain(rawUrl: string, domain: string, requireHttps = true): boolean {
   let u: URL;
   try {
     u = new URL(rawUrl);
   } catch {
     return false;
   }
-  if (u.protocol !== "https:") return false;
+  if (requireHttps && u.protocol !== "https:") return false;
   const host = normalizeHost(u.hostname);
   return host === domain || host.endsWith(`.${domain}`);
 }
@@ -2507,12 +2604,14 @@ function hostMatchesDomain(rawUrl: string, domain: string): boolean {
 async function viaCookieInject(
   url: string,
   allowPrivate = false,
+  signal?: AbortSignal,
 ): Promise<Fetched | null> {
+  if (signal?.aborted) throw abortedError();
   // 域名判定只看 hostname：查询参数里塞 feishu.cn、或者 feishu.cn.evil.example
   // 都不能让用户 cookie 跟着请求发出去。
   const hit = COOKIE_SLOTS.find((s) => hostMatchesDomain(url, s.domain));
   if (!hit) return null;
-  const cookie = await loadKey(hit.slot);
+  const cookie = await loadKey(hit.slot, signal);
   if (!cookie) {
     throw new StageFail(
       "nocred",
@@ -2520,14 +2619,20 @@ async function viaCookieInject(
     );
   }
   // 带 cookie 的请求同样自己跟跳转：否则 302 到内网/第三方也会把 cookie 带过去。
-  const tmp = join(tmpdir(), `dreach-cookie-${process.pid}-${Date.now()}.body`);
+  const tmp = join(tmpdir(), `dreach-cookie-${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}.body`);
   const cookieArgs = ["-H", `Cookie: ${cookie}`, "--max-time", "25"];
   let stdout: string;
   try {
     // 每一跳重新判定：只有仍是该域名下的 https 才带 cookie，
     // 否则 302 到 evil.example（或 http）就会把用户 cookie 一起送过去。
-    const followed = await curlFollow(url, cookieArgs, tmp, allowPrivate, (target) =>
-      hostMatchesDomain(target, hit.domain) ? cookieArgs : ["--max-time", "25"],
+    const followed = await curlFollow(
+      url,
+      cookieArgs,
+      tmp,
+      allowPrivate,
+      (target) =>
+        hostMatchesDomain(target, hit.domain) ? cookieArgs : ["--max-time", "25"],
+      signal,
     );
     if (followed.hop.status >= 400)
       throw new StageFail("network", `HTTP ${followed.hop.status}`);
@@ -2545,19 +2650,20 @@ async function viaCookieInject(
 }
 
 /** 最后一档：公开存档。不改请求头、不冒充爬虫，风险最低的兜底。 */
-async function viaArchiveToday(url: string): Promise<Fetched | null> {
-  const { stdout } = await run(
+async function viaArchiveToday(url: string, signal?: AbortSignal): Promise<Fetched | null> {
+  const { stdout } = await runCommand(
     "curl",
     [
       "-sL",
       "--compressed",
+      ...CURL_PROTO_ARGS,
       "--max-time",
       "25",
       "-A",
       UA,
       `https://archive.ph/newest/${url}`,
     ],
-    { maxBuffer: 8 << 20, timeout: 30_000 },
+    { maxBuffer: 8 << 20, timeoutMs: 30_000, signal },
   );
   if (
     /We don't have that page archived|No results|Page cannot be crawled/i.test(
@@ -2576,7 +2682,8 @@ async function viaArchiveToday(url: string): Promise<Fetched | null> {
  * 依次尝试，第一个达标就返回。每一档失败都带分类，全部失败时能说清「该不该重试」。
  * 返回 null 表示该档不适用（域名不匹配 / 没配 key），不计入失败。
  */
-async function fetchUrl(url: string, allowPrivate = false) {
+async function fetchUrl(url: string, allowPrivate = false, signal?: AbortSignal) {
+  if (signal?.aborted) throw abortedError();
   // 国内电商在无登录态下对所有通道都是同一堵墙：实测 2026-11-08 京东商品页
   // https://item.jd.com/10230695839309.html 跑完 curl/Playwright/TinyFish/Parallel/Jina
   // 五档 78.2s（十档 99.7s）全判「要登录/反爬」，连 https://item.m.jd.com 也会
@@ -2586,29 +2693,23 @@ async function fetchUrl(url: string, allowPrivate = false) {
     "jd.com", "jd.hk", "taobao.com", "tmall.com", "tmall.hk",
     "pinduoduo.com", "yangkeduo.com", "1688.com", "suning.com", "vip.com",
   ];
-  const ecHost = EC_HOSTS.some((h) => {
-    try {
-      return new URL(url).hostname.endsWith(h);
-    } catch {
-      return false;
-    }
-  });
+  const ecHost = EC_HOSTS.some((h) => hostMatchesDomain(url, h, false));
   const attempts: Array<[string, () => Promise<Fetched | null>]> = [
-    ["微信直连", () => viaWeixinDirect(url, allowPrivate)],
-    ["cookie 注入", () => viaCookieInject(url, allowPrivate)],
-    ["curl 直连", () => viaCurl(url, allowPrivate)],
+    ["微信直连", () => viaWeixinDirect(url, allowPrivate, signal)],
+    ["cookie 注入", () => viaCookieInject(url, allowPrivate, signal)],
+    ["curl 直连", () => viaCurl(url, allowPrivate, signal)],
     ...(ecHost
-      ? ([["Jina Reader", () => viaJina(url)]] as Array<
+      ? ([["Jina Reader", () => viaJina(url, signal)]] as Array<
           [string, () => Promise<Fetched | null>]
         >)
       : ([
-          ["Playwright 渲染", () => viaPlaywright(url, allowPrivate)],
-          ["TinyFish fetch", () => viaTinyfish(url)],
-          ["Parallel fetch", () => viaParallelFetch(url)],
-          ["Jina Reader", () => viaJina(url)],
-          ["markdown.new", () => viaMarkdownNew(url)],
-          ["BrightData", () => viaBrightdata(url)],
-          ["archive.today", () => viaArchiveToday(url)],
+          ["Playwright 渲染", () => viaPlaywright(url, allowPrivate, signal)],
+          ["TinyFish fetch", () => viaTinyfish(url, signal)],
+          ["Parallel fetch", () => viaParallelFetch(url, signal)],
+          ["Jina Reader", () => viaJina(url, signal)],
+          ["markdown.new", () => viaMarkdownNew(url, signal)],
+          ["BrightData", () => viaBrightdata(url, signal)],
+          ["archive.today", () => viaArchiveToday(url, signal)],
         ] as Array<[string, () => Promise<Fetched | null>]>) ),
   ];
   /** 本机执行的档：allow_private 只对这几档生效。 */
@@ -2645,6 +2746,7 @@ async function fetchUrl(url: string, allowPrivate = false) {
     }
     throw e;
   }
+  if (signal?.aborted) throw abortedError();
   if (target.isPrivate) {
     if (!allowPrivate) {
       const msg = blockedMessage(target);
@@ -2668,15 +2770,31 @@ async function fetchUrl(url: string, allowPrivate = false) {
   // 融合层分流（pi-web-access）：GitHub 仓库/文件/PR、YouTube、直链图片走专用通道；
   // 放在地址校验之后，内网地址不会进这里。返回 null 表示交还下面的十档。
   if (!target.isPrivate) {
+    if (signal?.aborted) throw abortedError();
     try {
-      const special = await routeSpecialUrl(url, { maxChars: 200000 });
-      if (special)
-        return {
-          ok: true as const,
-          got: { via: special.via, text: special.text, chars: special.chars },
-          skipped,
-        };
+      const special = await routeSpecialUrl(url, { maxChars: 200000, signal });
+      if (special) {
+        if (special.problem) {
+          const cls: FailClass = /凭据|GEMINI_API_KEY|PERPLEXITY_API_KEY/i.test(special.text)
+            ? "nocred"
+            : /超时|timed out|ECONNREFUSED|ENOTFOUND|network/i.test(special.text)
+              ? "network"
+              : "parse";
+          skipped.push({
+            stage: special.via,
+            cls,
+            detail: special.text.slice(0, 200),
+          });
+        } else {
+          return {
+            ok: true as const,
+            got: { via: special.via, text: special.text, chars: special.chars },
+            skipped,
+          };
+        }
+      }
     } catch (e) {
+      if (isAborted(e, signal)) throw abortedError();
       skipped.push({
         stage: "专用分流",
         cls: "parse",
@@ -2685,6 +2803,7 @@ async function fetchUrl(url: string, allowPrivate = false) {
     }
   }
 
+  if (signal?.aborted) throw abortedError();
   // 上次已确认过不去的档，本轮直接跳过并把原因写进 skipped（用户看到「已确认」，不是「没跑」）
   const dead = await loadDead(url);
   for (const [stage, cls] of dead) {
@@ -2697,6 +2816,7 @@ async function fetchUrl(url: string, allowPrivate = false) {
   }
   const liveAttempts = liveCandidates.filter(([stage]) => !dead.has(stage));
   for (const [stage, fn] of liveAttempts) {
+    if (signal?.aborted) throw abortedError();
     try {
       const got = await fn();
       if (!got) continue;
@@ -2704,7 +2824,7 @@ async function fetchUrl(url: string, allowPrivate = false) {
       const fake = contentIsReal(got.text);
       if (fake) {
         skipped.push({ stage, cls: fake.cls, detail: fake.detail });
-        void saveDead(url, stage, fake.cls);
+        await saveDead(url, stage, fake.cls);
         if (fake.cls === "login" || fake.cls === "antibot") {
           const walls = skipped.filter(
             (s) => s.cls === "login" || s.cls === "antibot" || s.cls === "paywall",
@@ -2713,16 +2833,17 @@ async function fetchUrl(url: string, allowPrivate = false) {
         }
         continue;
       }
-      void clearDead(url);          // 站点抓通了，旧的死档记录作废
+      await clearDead(url);          // 站点抓通了，旧的死档记录作废
       // 截断只在这里做：完整正文交给调用方存盘，避免存进半截内容
       return { ok: true as const, got, skipped };
     } catch (e) {
+      if (isAborted(e, signal)) throw abortedError();
       if (e instanceof StageFail) {
         skipped.push({ stage, cls: e.cls, detail: e.detail });
         // 429/503 是对「我们这个 IP + 此刻这个节奏」的信号。换通道、换域名格式都没用，
         // 唯一正确答案是停下等。实测继续把 TinyFish/Jina/BrightData/archive 走完要 50s+。
         if (e.cls === "ratelimit") return bail({ ratelimited: e.detail });
-        if (DEAD_CLS.includes(e.cls)) void saveDead(url, stage, e.cls);
+        if (DEAD_CLS.includes(e.cls)) await saveDead(url, stage, e.cls);
         // 登录墙 / 反爬 / 付费墙是「这个页面」的定性判断：换通道换不来身份和订阅。实测京东商品页
         // 十档全败 99.7s，每一档都在说「要登录」。四档都这样判就是定论，剩下的
         // Jina / md.new / BrightData / archive 只会再烧 40–60s 和额度。
@@ -2749,16 +2870,17 @@ async function fetchUrl(url: string, allowPrivate = false) {
           /超时|timed out/i.test(e.detail) &&
           skipped.filter(
             (s) => s.cls === "network" && /超时|timed out/i.test(s.detail),
-          ).length >= 1
+          ).length >= 2
         )
           return bail({ slow: true });
       } else {
-        // execFile 抛的错（curl 超时 / HTTP2 stream error / DNS）：归 network，不归 parse。
+        // execFile / runCommand 抛的错（curl 超时 / HTTP2 stream error / DNS）：归 network，不归 parse。
         // 实测 BrightData 对同一 URL 时成时败，失败时 curl 退出码 92（HTTP/2 stream error），
         // 说成「解析不出正文」会让人以为内容格式不对。
         const err = e as { code?: number | string; message?: string };
         const curlCode = typeof err.code === "number" ? err.code : 0;
         const isNet =
+          err.code === "ETIMEDOUT" ||
           [6, 7, 28, 35, 47, 52, 56, 92].includes(curlCode) ||
           /timed out|Could not resolve|Connection (refused|reset)|stream error|TOO_MANY_REDIRECTS|too many redirects|redirect count exceeded/i.test(
             err.message ?? "",
@@ -2768,7 +2890,9 @@ async function fetchUrl(url: string, allowPrivate = false) {
             err.message ?? "",
           );
         const timedOut =
-          curlCode === 28 || /timed out/i.test(err.message ?? "");
+          err.code === "ETIMEDOUT" ||
+          curlCode === 28 ||
+          /timed out/i.test(err.message ?? "");
         skipped.push({
           stage,
           cls: isNet ? "network" : "parse",
@@ -2801,7 +2925,6 @@ async function fetchUrl(url: string, allowPrivate = false) {
  * 同一 URL 的旧快照仍可被 id 精确读到（缓存靠 .json 里的 fetched_at 找最新一份）。
  * 24 小时前的文件在启动和每次写入时清理。
  */
-const STORE_DIR = join(DATA_DIR, "fetch-store");
 const STORE_TTL = 24 * 3600 * 1000;
 const CACHE_TTL = 15 * 60 * 1000;
 
@@ -2812,6 +2935,7 @@ interface StoredMeta {
   chars: number;
   fetched_at: number;
   fetched_iso: string;
+  isPrivate?: boolean;
 }
 
 /** URL 规范化：只用于「同一页面」判定与缓存键，不改变实际请求的 URL。 */
@@ -2839,12 +2963,13 @@ function urlKey(url: string): string {
 }
 
 async function pruneStore(): Promise<void> {
+  const dir = storeDirPath();
   try {
-    const names = await readdir(STORE_DIR);
+    const names = await readdir(dir);
     const now = Date.now();
     await Promise.all(
       names.map(async (n) => {
-        const p = join(STORE_DIR, n);
+        const p = join(dir, n);
         const st = await stat(p).catch(() => null);
         if (st && now - st.mtimeMs > STORE_TTL) await unlink(p).catch(() => {});
       }),
@@ -2855,13 +2980,16 @@ async function pruneStore(): Promise<void> {
 }
 
 /** 写入一份快照，返回 id 与元数据。写失败不影响本次返回。 */
-async function saveSnapshot(
+// exported for test/integration.mjs（A3 私网快照隔离的单测入口）
+export async function saveSnapshot(
   url: string,
   via: string,
   text: string,
+  isPrivate?: boolean,
 ): Promise<StoredMeta | null> {
+  const dir = storeDirPath();
   const now = Date.now();
-  const id = `${urlKey(url)}-${now.toString(36)}`;
+  const id = `${urlKey(url)}-${now.toString(36)}-${randomBytes(3).toString("hex")}`;
   const meta: StoredMeta = {
     id,
     url,
@@ -2869,15 +2997,12 @@ async function saveSnapshot(
     chars: text.length,
     fetched_at: now,
     fetched_iso: new Date(now).toISOString(),
+    ...(isPrivate !== undefined ? { isPrivate } : {}),
   };
   try {
-    await mkdir(STORE_DIR, { recursive: true });
-    await writeFile(join(STORE_DIR, `${id}.md`), text, "utf8");
-    await writeFile(
-      join(STORE_DIR, `${id}.json`),
-      JSON.stringify(meta, null, 2),
-      "utf8",
-    );
+    await mkdir(dir, { recursive: true });
+    await atomicWriteFile(join(dir, `${id}.md`), text);
+    await atomicWriteFile(join(dir, `${id}.json`), JSON.stringify(meta, null, 2));
     void pruneStore();
     return meta;
   } catch {
@@ -2890,7 +3015,7 @@ async function readMeta(id: string): Promise<StoredMeta | null> {
   if (!/^[\w-]+$/.test(id)) return null;
   try {
     return JSON.parse(
-      await readFile(join(STORE_DIR, `${id}.json`), "utf8"),
+      await readFile(join(storeDirPath(), `${id}.json`), "utf8"),
     ) as StoredMeta;
   } catch {
     return null;
@@ -2903,22 +3028,27 @@ async function readSnapshot(
   const meta = await readMeta(id);
   if (!meta) return null;
   try {
-    return { meta, text: await readFile(join(STORE_DIR, `${id}.md`), "utf8") };
+    return { meta, text: await readFile(join(storeDirPath(), `${id}.md`), "utf8") };
   } catch {
     return null;
   }
 }
 
 /** 15 分钟内的同 URL 快照（取最新一份）。 */
-async function findFreshSnapshot(url: string): Promise<StoredMeta | null> {
+// exported for test/integration.mjs
+export async function findFreshSnapshot(
+  url: string,
+  allowPrivate = false,
+): Promise<StoredMeta | null> {
   const key = urlKey(url);
   try {
-    const names = await readdir(STORE_DIR);
+    const names = await readdir(storeDirPath());
     const cands = names.filter((n) => n.startsWith(`${key}-`) && n.endsWith(".json"));
     let best: StoredMeta | null = null;
     for (const n of cands) {
       const m = await readMeta(n.slice(0, -5));
       if (!m) continue;
+      if (!allowPrivate && m.isPrivate) continue;
       if (Date.now() - m.fetched_at > CACHE_TTL) continue;
       if (!best || m.fetched_at > best.fetched_at) best = m;
     }
@@ -2954,7 +3084,7 @@ function sliceText(text: string, offset: number, maxChars: number): Slice {
   };
 }
 
-/** find：所有命中位置附近 ±600 字，最多 20 段，标出每段 offset。 */
+/** find：所有命中位置附近 ±600 字，最多 20 段，标出每段 offset；限制单段与总字符避免高频词撑爆上下文。 */
 function findSegments(
   text: string,
   needle: string,
@@ -2965,24 +3095,48 @@ function findSegments(
   if (!q) return [];
   const hay = text.toLowerCase();
   const pin = q.toLowerCase();
+  const maxSegmentChars = Math.max(radius * 4, 400);
+  const maxTotalChars = 24_000;
   const out: Array<{ offset: number; snippet: string }> = [];
+  let totalChars = 0;
   let from = 0;
   let lastEnd = -1;
-  while (out.length < maxHits) {
+  while (out.length < maxHits && totalChars < maxTotalChars) {
     const at = hay.indexOf(pin, from);
     if (at < 0) break;
     const start = Math.max(0, at - radius);
     const end = Math.min(text.length, at + pin.length + radius);
-    // 相邻命中合并成一段，避免同一处重复 20 次
-    if (start <= lastEnd) {
-      // 与上一段重叠：延长上一段，不新起一段（否则同一处会重复 20 次）
-      out[out.length - 1].snippet = text.slice(out[out.length - 1].offset, end);
-      lastEnd = end;
-      from = at + pin.length;
+    // 相邻命中合并成一段，避免同一处重复 20 次；超过单段上限后不再延长，避免整页合并
+    if (start <= lastEnd && out.length > 0) {
+      const prev = out[out.length - 1];
+      const prevCap = prev.offset + maxSegmentChars;
+      if (lastEnd < prevCap) {
+        const targetEnd = Math.min(end, prevCap, lastEnd + (maxTotalChars - totalChars));
+        if (targetEnd > lastEnd) {
+          prev.snippet = text.slice(prev.offset, targetEnd);
+          totalChars += targetEnd - lastEnd;
+          lastEnd = targetEnd;
+        }
+        from = at + pin.length;
+        continue;
+      }
+      if (at < lastEnd) {
+        from = lastEnd;
+        continue;
+      }
+    }
+    const segStart = Math.max(start, lastEnd);
+    const avail = maxTotalChars - totalChars;
+    if (avail <= 0) break;
+    const segEnd = Math.min(end, segStart + maxSegmentChars, segStart + avail);
+    if (segEnd <= segStart) {
+      from = Math.max(at + pin.length, lastEnd);
       continue;
     }
-    out.push({ offset: start, snippet: text.slice(start, end) });
-    lastEnd = end;
+    const snippet = text.slice(segStart, segEnd);
+    out.push({ offset: segStart, snippet });
+    totalChars += snippet.length;
+    lastEnd = segEnd;
     from = at + pin.length;
   }
   return out;
@@ -3048,8 +3202,8 @@ const searchTool = defineTool({
     "通用网页通道（tf/parallel/youcom/anysearch/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
-    "profile=auto（默认）= 固定底座 tf+parallel+youcom+anysearch+tavily（免费）+ 模型按意图补 0-3 个专项通道" +
-    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu 口碑 / wiki / qianfan,zhihuall / langsearch / serper）。" +
+    "profile=auto（默认）= 固定底座 tf+parallel+anysearch+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
+    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu 口碑 / wiki / qianfan,zhihuall / langsearch / serper / youcom 按需快搜）。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
@@ -3069,7 +3223,7 @@ const searchTool = defineTool({
         ],
         {
           description:
-            "auto=免费底座 5 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=27 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
+            "auto=免费底座 4 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=27 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
         },
       ),
     ),
@@ -3233,7 +3387,7 @@ const searchTool = defineTool({
         "fcdev 官方文档 / se 报错 / hn 技术观点 / jj,segfault 中文技术(仅技术) / " +
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +
-        "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(免key) / " +
+        "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(按需/有key付费REST/无key兜底MCP) / " +
         "anysearch 垂直专库 / gh GitHub 仓库 / xhs 国内版小红书 / bili B站";
       const head =
         `d-reach ${PROFILES[profile].label} · ${secs.toFixed(1)}s` +
@@ -3349,7 +3503,13 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
     ),
   }),
 
-  async execute(_id, params: FetchParams) {
+  async execute(_id, params: FetchParams, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      return {
+        content: [{ type: "text" as const, text: "已中止" }],
+        details: { aborted: true },
+      };
+    }
     const maxChars = Math.min(Math.max(params.max_chars ?? 12000, 500), 40000);
     const offset = Math.max(Math.floor(params.offset ?? 0), 0);
     const url = (params.url ?? "").trim();
@@ -3426,16 +3586,71 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
       return serveStored(snap, false);
     }
 
-    // 15 分钟缓存：同一 URL（规范化后）直接复用存盘
-    if (!params.fresh) {
-      const hit = await findFreshSnapshot(url);
-      if (hit) {
-        const snap = await readSnapshot(hit.id);
-        if (snap) return serveStored(snap, true);
+    const allowPrivate = params.allow_private === true;
+    let urlIsPrivate = false;
+    if (url) {
+      let target: TargetInfo;
+      try {
+        target = await inspectTarget(url);
+      } catch (e) {
+        if (e instanceof BlockedTarget) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `抓取失败：${url}\n- 地址校验：网络不通 — ${e.message}\n\n**已拒绝**：这是安全策略拦截，不是抓取失败。确认目标可信后再考虑 allow_private。`,
+              },
+            ],
+            details: { url, blocked: e.message },
+            isError: true,
+          };
+        }
+        throw e;
+      }
+      urlIsPrivate = target.isPrivate;
+      if (target.isPrivate && !allowPrivate) {
+        const msg = blockedMessage(target);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `抓取失败：${url}\n- 地址校验：网络不通 — ${msg}\n\n**已拒绝**：这是安全策略拦截，不是抓取失败。确认目标可信后再考虑 allow_private。`,
+            },
+          ],
+          details: { url, blocked: msg },
+          isError: true,
+        };
       }
     }
 
-    const r = await fetchUrl(url, params.allow_private === true);
+    // 15 分钟缓存：同一 URL（规范化后）直接复用存盘
+    if (!params.fresh) {
+      const hit = await findFreshSnapshot(url, allowPrivate);
+      if (hit) {
+        const snap = await readSnapshot(hit.id);
+        if (snap && (allowPrivate || !snap.meta.isPrivate))
+          return serveStored(snap, true);
+      }
+    }
+
+    let r: Awaited<ReturnType<typeof fetchUrl>>;
+    try {
+      r = await fetchUrl(url, allowPrivate, signal);
+    } catch (err) {
+      if (isAborted(err, signal)) {
+        return {
+          content: [{ type: "text" as const, text: "已中止" }],
+          details: { aborted: true },
+        };
+      }
+      throw err;
+    }
+    if (signal?.aborted) {
+      return {
+        content: [{ type: "text" as const, text: "已中止" }],
+        details: { aborted: true },
+      };
+    }
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
 
     if (!r.ok) {
@@ -3493,7 +3708,7 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
 
     // 完整正文（截断前）先落盘，再按 offset/max_chars 切片返回
     const meta =
-      (await saveSnapshot(url, r.got.via, r.got.text)) ?? {
+      (await saveSnapshot(url, r.got.via, r.got.text, urlIsPrivate)) ?? {
         id: "(未存盘)",
         url,
         via: r.got.via,
@@ -3546,11 +3761,26 @@ const quotaTool = defineTool({
     ),
   }),
 
-  async execute(_id, params) {
+  async execute(_id, params, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      return {
+        content: [{ type: "text", text: "已中止" }],
+        details: { aborted: true },
+      };
+    }
     if (params.refresh) {
       try {
-        await run("python3", [PROBE, "--max-age", "0"], { timeout: 30_000 });
-      } catch {
+        await runCommand("python3", [PROBE, "--max-age", "0"], {
+          timeoutMs: 30_000,
+          signal,
+        });
+      } catch (err) {
+        if (isAborted(err, signal)) {
+          return {
+            content: [{ type: "text", text: "已中止" }],
+            details: { aborted: true },
+          };
+        }
         /* 校准失败不影响本地账本展示 */
       }
     }
@@ -3561,82 +3791,19 @@ const quotaTool = defineTool({
         return {};
       }
     };
-    const quota = await readJson(join(DATA_DIR, "quota.json"));
-    const health = await readJson(join(DATA_DIR, "channels.json"));
-    const official = (quota._official ?? {}) as Record<
-      string,
-      {
-        state?: string;
-        remaining?: number;
-        total?: number;
-        balance?: string;
-        currency?: string;
-        probed_at?: string;
-        items?: { id?: string; name?: string; remaining?: number; total?: number; used?: number }[];
-      }
-    >;
-
-    // bd（BrightData Google）已从搜索档位移除；它的历史记录不代表当前 fanout 通道健康状态。
-    const RETIRED = new Set(["bd"]);
-    type HRec = { streak_fail?: number; code?: string; last_ok?: string };
-    const NEED_TITLE: Record<string, string> = {
-      login: "要登录",
-      antibot: "要过验证码",
-      auth: "凭据失效",
-      ratelimit: "限流中",
-      notfound: "端点失效",
-      setup: "依赖缺失",
-    };
-    // 两类要分开报：连败是「它自己坏了、等退避」，code 是「确定性结论、要人出手」。
-    const bad: string[] = [];
-    const need: string[] = [];
-    for (const [k, v] of Object.entries(health)) {
-      if (RETIRED.has(k)) continue;
-      const rec = v as HRec;
-      if (rec.code && NEED_TITLE[rec.code]) need.push(`${k}（${NEED_TITLE[rec.code]}）`);
-      else if ((rec.streak_fail ?? 0) >= 3 && rec.last_ok) bad.push(k);
-    }
-
-    const unverifiedCount = Object.entries(health).filter(
-      ([k, v]) => !RETIRED.has(k) && !(v as HRec)?.last_ok,
-    ).length;
-    const lines: string[] = [
-      "通道健康：",
-      bad.length
-        ? `  已验证后连败 ≥3（下轮自动跳过）：${bad.join(", ")}`
-        : "  没有已验证渠道达到连败阈值（未验证不等于正常）",
-    ];
-    if (unverifiedCount) lines.push(`  无成功记录/未验证：${unverifiedCount} 路`);
-    if (need.length) lines.push(`  要你出手：${need.join("、")}`);
-    lines.push("", "限额通道：");
-    for (const [svc, v] of Object.entries(quota)) {
-      if (svc.startsWith("_") || typeof v !== "object" || v === null) continue;
-      const used = (v as { monthly?: number }).monthly ?? 0;
-      const off = official[svc];
-      const tail =
-        off?.state === "ok" && svc === "firecrawl"
-          ? ` | 官方剩余 ${off.remaining}/${off.total}`
-          : off?.state === "ok" && svc === "tinyfish"
-            ? ` | 钱包 ${off.balance} ${off.currency}`
-            : off?.state === "unavailable" || off?.state === "no_permission"
-              ? " | 官方查不到"
-              : "";
-      lines.push(`  ${svc}: 本月已用 ${used}${tail}`);
-    }
-    const stamp = Object.values(official)[0]?.probed_at;
-    // 知乎开放平台：9 项能力各自独立日额度，官方接口实时返回，不占限额通道
-    const zh = official.zhihu;
-    if (zh?.state === "ok" && zh.items?.length) {
-      lines.push("", "知乎开放平台（当日限免）：");
-      for (const it of zh.items) {
-        lines.push(`  ${it.name}: ${it.remaining}/${it.total}`);
-      }
-    }
-    if (stamp)
-      lines.push("", `官方数据时间：${stamp.slice(0, 16).replace("T", " ")}`);
+    const quota = await readJson(quotaFilePath());
+    const health = await readJson(healthFilePath());
+    const summary = summarizeQuotaAndHealth(quota, health);
     return {
-      content: [{ type: "text", text: lines.join("\n") }],
-      details: { quota, health },
+      content: [{ type: "text", text: summary.lines.join("\n") }],
+      details: {
+        quota: summary.normalizedQuota,
+        health,
+        rows: summary.rows,
+        suspended: summary.bad,
+        needsAction: summary.need,
+        expiredSuspensions: summary.expiredSuspensions,
+      },
     };
   },
 });
@@ -3651,9 +3818,11 @@ export default function dReachExtension(pi: ExtensionAPI) {
   pi.registerTool(decideTool);
   // 融合层（pwa.ts）：d_reach_check / d_reach_video；GitHub 与视频分流入口为 routeSpecialUrl
   // 第二参数是 allowPrivate：融合层抓取一律按公网规则，绝不放行内网
-  registerPwaTools(pi, (u: string) => fetchUrl(u, false));
+  registerPwaTools(pi, (u: string, _maxChars?: number, signal?: AbortSignal) =>
+    fetchUrl(u, false, signal),
+  );
 
-  const runCommand = async (args: string, ctx: any, profile: Profile) => {
+  const runSlashSearch = async (args: string, ctx: any, profile: Profile) => {
     const query = args.trim();
     if (!query) return ctx.ui.notify("用法：/reach <检索词>", "warning");
     ctx.ui.notify(`d-reach ${profile} 检索中：${query}`, "info");
@@ -3670,6 +3839,10 @@ export default function dReachExtension(pi: ExtensionAPI) {
         "info",
       );
     } catch (err) {
+      if (isAborted(err, ctx?.signal)) {
+        ctx.ui.notify("已中止", "warning");
+        return;
+      }
       ctx.ui.notify(
         `失败：${err instanceof Error ? err.message : String(err)}`,
         "error",
@@ -3679,11 +3852,11 @@ export default function dReachExtension(pi: ExtensionAPI) {
 
   pi.registerCommand("reach", {
     description: "d-reach 检索（auto 按意图选路）",
-    handler: (args, ctx) => runCommand(args, ctx, "auto"),
+    handler: (args, ctx) => runSlashSearch(args, ctx, "auto"),
   });
   pi.registerCommand("reach-deep", {
     description: "d-reach 检索（deep 27 路含限额通道）",
-    handler: (args, ctx) => runCommand(args, ctx, "deep"),
+    handler: (args, ctx) => runSlashSearch(args, ctx, "deep"),
   });
 }
 
@@ -3733,12 +3906,14 @@ const SOCIAL = {
 type SocialPlatform = keyof typeof SOCIAL;
 const SOCIAL_LABEL: Record<SocialPlatform, string> = { bili: "B站", xhs: "小红书" };
 
-async function probeSocial(p: SocialPlatform) {
+async function probeSocial(p: SocialPlatform, signal?: AbortSignal) {
+  if (signal?.aborted) throw abortedError();
   const meta = SOCIAL[p];
   let installed = true;
   try {
-    await run(meta.bin, ["--version"], { timeout: 6000 });
-  } catch {
+    await runCommand(meta.bin, ["--version"], { timeoutMs: 6000, signal });
+  } catch (e) {
+    if (isAborted(e, signal)) throw abortedError();
     installed = false;
   }
   if (!installed)
@@ -3750,21 +3925,25 @@ async function probeSocial(p: SocialPlatform) {
 
   let authFileAge: string | null = null;
   try {
-    const { stdout } = await run("stat", ["-c", "%y", meta.authFile], {
-      timeout: 5000,
+    const { stdout } = await runCommand("stat", ["-c", "%y", meta.authFile], {
+      timeoutMs: 5000,
+      signal,
     });
     authFileAge = stdout.trim().slice(0, 10);
-  } catch {
+  } catch (e) {
+    if (isAborted(e, signal)) throw abortedError();
     /* 文件不存在也算信息 */
   }
 
   let out = "";
   try {
-    const r = await run(meta.whoami[0], meta.whoami.slice(1), {
-      timeout: 25_000,
+    const r = await runCommand(meta.bin, meta.whoami.slice(1), {
+      timeoutMs: 25_000,
+      signal,
     });
     out = r.stdout + r.stderr;
   } catch (e) {
+    if (isAborted(e, signal)) throw abortedError();
     // 未登录时通常非 0 退出码，真因在 stdout/stderr 里，别把 "Command failed" 当结论
     out =
       String((e as { stdout?: string; stderr?: string })?.stdout ?? "") +
@@ -3848,11 +4027,28 @@ const socialTool = defineTool({
     ),
   }),
 
-  async execute(_id, params) {
+  async execute(_id, params, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      return {
+        content: [{ type: "text", text: "已中止" }],
+        details: { aborted: true },
+      };
+    }
     const platforms = params.platform
       ? [params.platform]
       : (["bili", "xhs"] as SocialPlatform[]);
-    const probes = await Promise.all(platforms.map(probeSocial));
+    let probes: Awaited<ReturnType<typeof probeSocial>>[];
+    try {
+      probes = await Promise.all(platforms.map((p) => probeSocial(p, signal)));
+    } catch (e) {
+      if (isAborted(e, signal)) {
+        return {
+          content: [{ type: "text", text: "已中止" }],
+          details: { aborted: true },
+        };
+      }
+      throw e;
+    }
 
     const lines: string[] = [];
     for (const pr of probes) {
@@ -3899,12 +4095,13 @@ const socialTool = defineTool({
     const n = Math.min(Math.max(params.limit ?? 8, 1), 20);
     const meta = SOCIAL[target.platform];
     try {
-      const { stdout } = await run(
+      const { stdout } = await runCommand(
         meta.bin,
         meta.search(params.query, n).slice(1),
         {
-          timeout: 40_000,
+          timeoutMs: 40_000,
           maxBuffer: 4 << 20,
+          signal,
         },
       );
       let rendered = stdout.trim();
@@ -3912,7 +4109,9 @@ const socialTool = defineTool({
         const parsed = JSON.parse(rendered) as { data?: any; result?: any };
         rendered = renderSocial(target.platform, parsed);
       } catch {
-        /* 非 JSON 就原样给 */
+        if (rendered.length > 12_000) {
+          rendered = `${rendered.slice(0, 12_000)}\n…（已截断）`;
+        }
       }
       return {
         content: [
@@ -3924,6 +4123,12 @@ const socialTool = defineTool({
         details: { platform: target.platform, query: params.query, limit: n },
       };
     } catch (e) {
+      if (isAborted(e, signal)) {
+        return {
+          content: [{ type: "text", text: "已中止" }],
+          details: { aborted: true },
+        };
+      }
       return {
         content: [
           {
@@ -3981,7 +4186,13 @@ questions=[{name:"ticket", type:"choice", instructions:"是否需要买票进入
     ),
   }),
 
-  async execute(_id, params) {
+  async execute(_id, params, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      return {
+        content: [{ type: "text", text: "已中止" }],
+        details: { aborted: true },
+      };
+    }
     const questions: Record<string, unknown> = {};
     for (const q of params.questions) {
       const spec: Record<string, unknown> = {
@@ -3994,7 +4205,7 @@ questions=[{name:"ticket", type:"choice", instructions:"是否需要买票进入
     }
 
     try {
-      const { stdout } = await run(
+      const { stdout } = await runCommand(
         "python3",
         [
           MCP_CALL,
@@ -4002,7 +4213,12 @@ questions=[{name:"ticket", type:"choice", instructions:"是否需要买票进入
           "web_decisions",
           JSON.stringify({ state: { topic: params.state }, questions }),
         ],
-        { maxBuffer: 8 << 20, timeout: 90_000 },
+        {
+          maxBuffer: 8 << 20,
+          timeoutMs: 90_000,
+          env: { ...process.env, D_REACH_MCP_BUDGET: "85" },
+          signal,
+        },
       );
       const raw = stdout.trim();
       if (raw.startsWith("MCP_ERROR")) {
@@ -4081,6 +4297,12 @@ questions=[{name:"ticket", type:"choice", instructions:"是否需要买票进入
         details: { state: params.state, answers: d.answers, citations: cites },
       };
     } catch (e) {
+      if (isAborted(e, signal)) {
+        return {
+          content: [{ type: "text", text: "已中止" }],
+          details: { aborted: true },
+        };
+      }
       return {
         content: [
           {

@@ -19,27 +19,28 @@
  *   4) 可选，十档末尾补一档：["pi-web-access 正文", async () => extractReadable(url, maxChars)]
  */
 
-import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const run = promisify(execFile);
+import { abortedError, atomicWriteFile, isAborted, runCommand } from "./runtime.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SKILL_DIR = existsSync(join(HERE, "scripts", "fanout.sh"))
-  ? HERE
-  : join(homedir(), ".agents/skills/d-reach");
+const SKILL_DIR = process.env.D_REACH_SKILL_DIR
+  ? process.env.D_REACH_SKILL_DIR
+  : existsSync(join(HERE, "..", "scripts", "fanout.sh"))
+    ? join(HERE, "..")
+    : existsSync(join(HERE, "scripts", "fanout.sh"))
+      ? HERE
+      : join(homedir(), ".agents/skills/d-reach");
 const FANOUT = join(SKILL_DIR, "scripts", "fanout.sh");
 const DATA_DIR = join(homedir(), ".agent-reach");
-const CHECK_DIR = join(DATA_DIR, "checks");
+const checkDirPath = () => process.env.D_REACH_CHECK_DIR || join(DATA_DIR, "checks");
 
 /** pi-web-access 的安装目录。D_REACH_PWA_DIR 可覆盖（clone / 非标准安装时用）。 */
 const PWA_DIRS = [
@@ -206,10 +207,12 @@ async function routeGitHub(
   maxChars: number,
   signal?: AbortSignal,
 ): Promise<SpecialFetch | null> {
+  if (signal?.aborted) throw abortedError();
   let modules: PwaModules;
   try {
     modules = await loadPwaModules();
   } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     return {
       via: "GitHub 克隆",
       text: errText(err),
@@ -217,13 +220,16 @@ async function routeGitHub(
       problem: true,
     };
   }
+  if (signal?.aborted) throw abortedError();
   // PR / issue 走 gh CLI 拉正文 + 评论 + review thread；普通仓库/文件走 clone。
   // 顺序：先按 URL 形状判断，避免对每个仓库 URL 都试一遍 issue 路径。
   if (modules.ghPr?.parseGitHubIssuePrUrl?.(url)) {
     try {
       const r = await modules.ghPr.extractGitHubIssuePr(url, signal);
+      if (signal?.aborted) throw abortedError();
       if (r) return fromExtracted(r, "GitHub PR/Issue", maxChars);
     } catch (err) {
+      if (isAborted(err, signal)) throw abortedError();
       return {
         via: "GitHub PR/Issue",
         text: `GitHub PR/Issue 读取失败：${errText(err).slice(0, 500)}`,
@@ -235,9 +241,11 @@ async function routeGitHub(
   try {
     if (!modules.gh.parseGitHubUrl(url)) return null;
     const r = await modules.gh.extractGitHub(url, signal);
+    if (signal?.aborted) throw abortedError();
     if (!r) return null;
     return fromExtracted(r, "GitHub 克隆", maxChars);
   } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     return {
       via: "GitHub 克隆",
       text: `GitHub 克隆失败：${errText(err).slice(0, 500)}`,
@@ -252,14 +260,18 @@ async function routeYouTube(
   maxChars: number,
   opts: RouteOptions,
 ): Promise<SpecialFetch | null> {
+  if (opts.signal?.aborted) throw abortedError();
   try {
     const modules = await loadPwaModules();
+    if (opts.signal?.aborted) throw abortedError();
     if (!modules.yt.isYouTubeURL(url).isYouTube) return null;
     const hint = await videoCredentialHint(modules, true);
+    if (opts.signal?.aborted) throw abortedError();
     if (hint) {
       return { via: "YouTube 视频理解", text: hint, chars: hint.length, problem: true };
     }
     const r = await modules.yt.extractYouTube(url, opts.signal, opts.prompt);
+    if (opts.signal?.aborted) throw abortedError();
     if (!r) {
       return {
         via: "YouTube 视频理解",
@@ -272,6 +284,7 @@ async function routeYouTube(
     if (r.error && !got.text) got.text = `YouTube 视频理解失败：${r.error}`;
     return got;
   } catch (err) {
+    if (isAborted(err, opts.signal)) throw abortedError();
     const text = `YouTube 视频理解不可用：${errText(err).slice(0, 500)}`;
     return { via: "YouTube 视频理解", text, chars: text.length, problem: true };
   }
@@ -282,18 +295,23 @@ async function routeLocalVideo(
   maxChars: number,
   opts: RouteOptions,
 ): Promise<SpecialFetch | null> {
+  if (opts.signal?.aborted) throw abortedError();
   try {
     const modules = await loadPwaModules();
+    if (opts.signal?.aborted) throw abortedError();
     const info = modules.video.isVideoFile(input);
     if (!info) return null;
     const hint = await videoCredentialHint(modules, false);
+    if (opts.signal?.aborted) throw abortedError();
     if (hint) {
       return { via: "本地视频理解", text: hint, chars: hint.length, problem: true };
     }
     const r = await modules.video.extractVideo(info, opts.signal, { prompt: opts.prompt });
+    if (opts.signal?.aborted) throw abortedError();
     if (!r) return null;
     return fromExtracted(r, "本地视频理解", maxChars);
   } catch (err) {
+    if (isAborted(err, opts.signal)) throw abortedError();
     const text = `本地视频理解不可用：${errText(err).slice(0, 500)}`;
     return { via: "本地视频理解", text, chars: text.length, problem: true };
   }
@@ -313,20 +331,24 @@ export async function extractReadable(
   maxChars = 12000,
   signal?: AbortSignal,
 ): Promise<{ via: string; text: string; chars: number } | null> {
+  if (signal?.aborted) throw abortedError();
   if (!/^https?:\/\//i.test(url)) return null;
   let modules: PwaModules;
   try {
     modules = await loadPwaModules();
-  } catch {
+  } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     return null;
   }
   try {
     const r = await modules.extract.extractContent(url, signal, { timeoutMs: 25000 });
+    if (signal?.aborted) throw abortedError();
     if (!r || r.error || !r.content) return null;
     const text = r.content.trim();
     if (text.length < 200) return null;
     return { via: "pi-web-access 正文", text: clip(text, maxChars), chars: text.length };
-  } catch {
+  } catch (err) {
+    if (isAborted(err, signal)) throw abortedError();
     return null;
   }
 }
@@ -339,10 +361,13 @@ async function routeImage(
   maxChars: number,
   opts: RouteOptions,
 ): Promise<SpecialFetch | null> {
+  if (opts.signal?.aborted) throw abortedError();
   if (!/^https?:\/\//i.test(url) || !IMAGE_EXT_RE.test(url)) return null;
   try {
     const modules = await loadPwaModules();
+    if (opts.signal?.aborted) throw abortedError();
     const r = await modules.extract.extractContent(url, opts.signal, { timeoutMs: 20000 });
+    if (opts.signal?.aborted) throw abortedError();
     if (!r) return null;
     if (r.error) {
       return { via: "图片", text: `图片读取失败：${r.error.slice(0, 300)}`, chars: 0, problem: true };
@@ -352,6 +377,7 @@ async function routeImage(
     const text = `${r.title ? `${r.title}\n` : ""}${r.content ?? ""}`.trim();
     return { via: "图片", text: clip(text, maxChars), chars: text.length, title: r.title };
   } catch (err) {
+    if (isAborted(err, opts.signal)) throw abortedError();
     const text = `图片读取不可用：${errText(err).slice(0, 300)}`;
     return { via: "图片", text, chars: text.length, problem: true };
   }
@@ -367,6 +393,7 @@ export async function routeSpecialUrl(
   url: string,
   opts: RouteOptions = {},
 ): Promise<SpecialFetch | null> {
+  if (opts.signal?.aborted) throw abortedError();
   const maxChars = Math.min(Math.max(opts.maxChars ?? 12000, 500), 200000);
   if (/^https?:\/\/(?:www\.)?github\.com\//i.test(url)) {
     return routeGitHub(url, maxChars, opts.signal);
@@ -438,7 +465,7 @@ function planTimestamps(
 
 export interface CheckDeps {
   /** d-reach 的 fetchUrl。传给 d_reach_check 做页面抓取；不传则只用搜索摘要。 */
-  fetchUrl?: (url: string, maxChars: number) => Promise<any>;
+  fetchUrl?: (url: string, maxChars: number, signal?: AbortSignal) => Promise<any>;
 }
 
 interface SearchHit {
@@ -493,17 +520,21 @@ async function fanoutForCheck(
   query: string,
   channels: string,
   perChannel: number,
+  signal?: AbortSignal,
 ): Promise<{ hits: SearchHit[]; errors: string[] }> {
+  if (signal?.aborted) throw abortedError();
   const args = [FANOUT, query, "--n", String(perChannel)];
   if (channels) args.push("--on", channels);
   try {
-    const { stdout } = await run("bash", args, {
-      timeout: 150_000,
+    const { stdout } = await runCommand("bash", args, {
+      timeoutMs: 150_000,
       maxBuffer: 16 * 1024 * 1024,
       env: process.env,
+      signal,
     });
     return parseFanoutHits(stdout);
   } catch (err: any) {
+    if (isAborted(err, signal)) throw abortedError();
     const stdout = typeof err?.stdout === "string" ? err.stdout : "";
     const parsed = stdout ? parseFanoutHits(stdout) : { hits: [], errors: [] };
     parsed.errors.push(`检索失败：${errText(err).slice(0, 300)}`);
@@ -653,11 +684,14 @@ async function buildCheck(
   numResults: number,
   fetchContent: boolean,
   deps: CheckDeps,
+  signal?: AbortSignal,
 ): Promise<CheckArtifact> {
+  if (signal?.aborted) throw abortedError();
   const searchErrors: string[] = [];
   const hitMap = new Map<string, SearchHit>();
   for (const q of queries) {
-    const { hits, errors } = await fanoutForCheck(q, channels, numResults);
+    if (signal?.aborted) throw abortedError();
+    const { hits, errors } = await fanoutForCheck(q, channels, numResults, signal);
     searchErrors.push(...errors.map((e) => `${q} → ${e}`));
     for (const h of hits) if (!hitMap.has(h.url)) hitMap.set(h.url, h);
   }
@@ -669,10 +703,11 @@ async function buildCheck(
   if (fetchContent && doFetch) {
     const top = hits.slice(0, 5);
     for (let i = 0; i < top.length; i += 2) {
+      if (signal?.aborted) throw abortedError();
       await Promise.all(
         top.slice(i, i + 2).map(async (hit) => {
           try {
-            const r = await doFetch(hit.url, 20000);
+            const r = await doFetch(hit.url, 20000, signal);
             if (r?.ok && r.got?.text) pages.set(hit.url, r.got.text);
             else {
               const why =
@@ -682,6 +717,7 @@ async function buildCheck(
               fetchErrors.push({ url: hit.url, error: String(why).slice(0, 200) });
             }
           } catch (err) {
+            if (isAborted(err, signal)) throw abortedError();
             fetchErrors.push({ url: hit.url, error: errText(err).slice(0, 200) });
           }
         }),
@@ -814,7 +850,10 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
       ),
     }),
 
-    async execute(_id: string, params: CheckParams, _signal?: AbortSignal) {
+    async execute(_id: string, params: CheckParams, signal?: AbortSignal) {
+      if (signal?.aborted) {
+        return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+      }
       const claim: string = params.claim.trim();
       if (!claim) {
         return { content: [{ type: "text", text: "claim 不能为空" }], isError: true };
@@ -832,12 +871,18 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
 
       let artifact: CheckArtifact;
       try {
-        artifact = await buildCheck(claim, queries, channels, numResults, fetchContent, deps);
+        artifact = await buildCheck(claim, queries, channels, numResults, fetchContent, deps, signal);
       } catch (err) {
+        if (isAborted(err, signal)) {
+          return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+        }
         return {
           content: [{ type: "text", text: `证据核查失败：${errText(err).slice(0, 500)}` }],
           isError: true,
         };
+      }
+      if (signal?.aborted) {
+        return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
       }
 
       const filters: string[] = params.domain_filter ?? [];
@@ -865,9 +910,9 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
         }
       }
 
-      await mkdir(CHECK_DIR, { recursive: true });
-      const file = join(CHECK_DIR, `${artifact.id}.json`);
-      await writeFile(file, JSON.stringify(artifact, null, 2), "utf8");
+      const checkDir = checkDirPath();
+      const file = join(checkDir, `${artifact.id}.json`);
+      await atomicWriteFile(file, JSON.stringify(artifact, null, 2));
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       const text = `${renderCheck(artifact, file)}\n用时 ${secs}s`;
       return {
@@ -919,16 +964,25 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
     }),
 
     async execute(_id: string, params: VideoParams, signal?: AbortSignal) {
+      if (signal?.aborted) {
+        return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+      }
       const input: string = params.url.trim();
       const t0 = Date.now();
       let modules: PwaModules;
       try {
         modules = await loadPwaModules();
       } catch (err) {
+        if (isAborted(err, signal)) {
+          return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+        }
         return {
           content: [{ type: "text", text: errText(err) }],
           isError: true,
         };
+      }
+      if (signal?.aborted) {
+        return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
       }
 
       const youtube = /^https?:\/\//i.test(input) && modules.yt.isYouTubeURL(input).isYouTube;
@@ -951,7 +1005,9 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
           let duration: number | null = null;
           let times: number[];
           if (youtube) {
+            if (signal?.aborted) throw abortedError();
             const info = await modules.yt.getYouTubeStreamInfo(modules.yt.isYouTubeURL(input).videoId);
+            if (signal?.aborted) throw abortedError();
             if ("error" in info) {
               return { content: [{ type: "text", text: info.error }], isError: true };
             }
@@ -964,6 +1020,7 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
               times,
               info,
             );
+            if (signal?.aborted) throw abortedError();
             if (out.error && out.frames.length === 0) {
               return { content: [{ type: "text", text: out.error }], isError: true };
             }
@@ -983,14 +1040,18 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
             };
           }
 
+          if (signal?.aborted) throw abortedError();
           const dur = await modules.video.getLocalVideoDuration(local.absolutePath);
+          if (signal?.aborted) throw abortedError();
           if (typeof dur === "number") duration = dur;
           const plan = planTimestamps(params.timestamp, params.frames, duration);
           if (plan.error) return { content: [{ type: "text", text: plan.error }], isError: true };
           const frames: any[] = [];
           const failed: string[] = [];
           for (const seconds of plan.times) {
+            if (signal?.aborted) throw abortedError();
             const f = await modules.video.extractVideoFrame(local.absolutePath, seconds);
+            if (signal?.aborted) throw abortedError();
             if ("error" in f) failed.push(`${formatTime(seconds)}: ${f.error}`);
             else frames.push({ ...f, seconds });
           }
@@ -1015,6 +1076,9 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
             details: { timestamps: plan.times, frames: frames.length, duration },
           };
         } catch (err) {
+          if (isAborted(err, signal)) {
+            return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+          }
           return {
             content: [{ type: "text", text: `截帧失败：${errText(err).slice(0, 400)}` }],
             isError: true,
@@ -1024,6 +1088,9 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
 
       // 整片理解路径：先看凭据，缺了给人话
       const hint = await videoCredentialHint(modules, youtube);
+      if (signal?.aborted) {
+        return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+      }
       if (hint) {
         return { content: [{ type: "text", text: hint }], isError: true };
       }
@@ -1035,6 +1102,7 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
               prompt: params.prompt,
               model: params.model,
             });
+        if (signal?.aborted) throw abortedError();
         if (!r) {
           return {
             content: [
@@ -1046,10 +1114,11 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
         if (r.error && !r.content) {
           return { content: [{ type: "text", text: r.error }], isError: true };
         }
+        const safeContent = clip(String(r.content ?? ""), 40_000);
         const content: any[] = [
           {
             type: "text",
-            text: `${r.title || (youtube ? "YouTube 视频" : local.absolutePath)}（${((Date.now() - t0) / 1000).toFixed(1)}s）\n\n${r.content}`,
+            text: `${r.title || (youtube ? "YouTube 视频" : local.absolutePath)}（${((Date.now() - t0) / 1000).toFixed(1)}s）\n\n${safeContent}`,
           },
         ];
         if (r.thumbnail?.data) {
@@ -1065,6 +1134,9 @@ export function registerPwaTools(pi: ExtensionAPI, fetchUrl?: CheckDeps["fetchUr
           ...(r.error ? { isError: true } : {}),
         };
       } catch (err) {
+        if (isAborted(err, signal)) {
+          return { content: [{ type: "text", text: "已中止" }], details: { aborted: true } };
+        }
         return {
           content: [{ type: "text", text: `视频理解失败：${errText(err).slice(0, 500)}` }],
           isError: true,

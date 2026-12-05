@@ -33,7 +33,7 @@ rmSync(STAGE, { recursive: true, force: true });
 mkdirSync(STAGE, { recursive: true });
 
 // 2. 插件源码（pwa.ts 是融合 pi-web-access 的那部分，必须一起打）
-for (const f of ["index.ts", "pwa.ts"]) {
+for (const f of ["index.ts", "pwa.ts", "runtime.ts"]) {
   const src = join(ROOT, "plugin", f);
   if (!existsSync(src)) throw new Error(`缺少 ${src}`);
   cpSync(src, join(STAGE, "plugin", f));
