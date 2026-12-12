@@ -19,8 +19,8 @@
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmodSync, existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -64,6 +64,8 @@ process.env.D_REACH_CHECK_DIR = P.checks;
 process.env.D_REACH_QUOTA_FILE = P.quota;
 process.env.D_REACH_HEALTH = P.health;
 process.env.D_REACH_DEAD_FILE = P.dead;
+const LP_SKIP = join(ROOT, "lp-skip.json");
+process.env.D_REACH_LP_SKIP_FILE = LP_SKIP;
 process.env.D_REACH_DEFAULTS_FILE = P.defaults;
 process.env.D_REACH_PWA_DIR = P.pwa;
 process.env.D_REACH_SKILL_DIR = REPO;
@@ -88,6 +90,31 @@ const STUBS = {
 for (const [name, body] of Object.entries(STUBS)) {
   await writeFile(join(P.pwa, name), body);
 }
+
+// Lightpanda 测试桩：按 LP_TEST_MODE 返回固定 JSON，并可选地记调用次数。
+// 用 .cjs 后缀（插件直接 exec 这个文件，走 shebang）。
+const LP_STUB = join(ROOT, "lp-stub.cjs");
+await writeFile(
+  LP_STUB,
+  `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const url = args[args.length - 1];
+const mode = process.env.LP_TEST_MODE || "empty";
+const NL = String.fromCharCode(10);
+if (process.env.LP_TEST_COUNTER) fs.appendFileSync(process.env.LP_TEST_COUNTER, "1" + NL);
+const tree = (content, extra) => Object.assign({ url, http_status: 200, title: "stub", content, error: null, bot_challenge: null }, extra || {});
+const body = "这是一段足够长的正文段落，用来验证 Lightpanda 档抓到的内容能通过 judge 判定。".repeat(12);
+let out;
+if (mode === "empty") out = tree("");
+else if (mode === "bot") out = tree(["1 RootWebArea '百度安全验证'", ""].join(NL), { http_status: 403, title: "百度安全验证" });
+else if (mode === "ok") out = tree(["1 RootWebArea 'stub page'", " 2 paragraph", "  3 '" + body + "'", ""].join(NL));
+else if (mode === "redirect") out = tree(["1 RootWebArea 'x'", ""].join(NL), { url: process.env.LP_TEST_REDIRECT });
+else out = tree("");
+process.stdout.write(JSON.stringify(out));
+`,
+);
+chmodSync(LP_STUB, 0o755);
 
 // ---------------------------------------------------------------- 断言小工具
 const results = [];
@@ -177,7 +204,21 @@ const MARKER = `A1_SECRET_${randomBytes(6).toString("hex")}`;
 const secretPath = join(ROOT, "secret.txt");
 await writeFile(secretPath, `root:x:0:0:root:/root:/bin/bash\n${MARKER}\n`);
 
+// 服务端 HTML 里没有正文，只有一段 JS 往 DOM 里写：模拟 SPA / JS 渲染页。
+const JS_PARA = "JS 渲染出来的正文段落，用来证明服务端 HTML 里没有正文、只有浏览器跑完脚本才有内容。";
+const JS_SHELL = (() => {
+  const paras = Array.from({ length: 20 }, (_, i) => `<p>${i + 1}. ${JS_PARA}</p>`).join("");
+  return `<html><head><title>js shell</title></head><body><div id="app"></div>` +
+    `<script>document.getElementById("app").innerHTML = ${JSON.stringify(paras)};</script>` +
+    `</body></html>`;
+})();
+
 const server = createServer((req, res) => {
+  if ((req.url ?? "").startsWith("/js-shell")) {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(JS_SHELL);
+    return;
+  }
   if ((req.url ?? "").startsWith("/redir")) {
     res.writeHead(302, { Location: `file://${secretPath}` });
     res.end();
@@ -526,6 +567,128 @@ await test("13. find 模式只回命中片段，不塞整段正文", async () =>
   const full = await callTool("d_reach_fetch", { id: meta.id });
   A.ok(textOf(full).length > 4000, `不带 find 时仍要返回正文，实际 ${textOf(full).length} 字`);
   return `find=${slimText.length} 字 / 全文=${textOf(full).length} 字`;
+});
+
+// ------------------------------------------------- Lightpanda 档（新档）
+const withLp = async (mode, counter, fn, opts = {}) => {
+  // 备忘录是跨请求的：默认每个用例先清空，免得用例 15 的「127.0.0.1 反爬」串到 16/19
+  if (!opts.keepMemo) await unlink(LP_SKIP).catch(() => {});
+  process.env.D_REACH_LIGHTPANDA = LP_STUB;
+  process.env.LP_TEST_MODE = mode;
+  process.env.LP_TEST_COUNTER = counter;
+  try {
+    return await fn();
+  } finally {
+    delete process.env.D_REACH_LIGHTPANDA;
+    delete process.env.LP_TEST_MODE;
+    delete process.env.LP_TEST_COUNTER;
+    delete process.env.LP_TEST_REDIRECT;
+  }
+};
+const countCalls = async (file) =>
+  existsSync(file) ? (await readFile(file, "utf8")).split("\n").filter(Boolean).length : 0;
+
+await test("14. Lightpanda 空输出 → 必须继续落到 Playwright", async () => {
+  if (!HAS_PLAYWRIGHT) return "跳过：本机没有 playwright（隔离 HOME 后不可见）";
+  const counter = join(ROOT, "lp-count-14");
+  const res = await withLp("empty", counter, () =>
+    callTool("d_reach_fetch", { url: `${base}/js-shell?case=14`, allow_private: true, max_chars: 4000 }),
+  );
+  A.ok(!res.isError, `应由后档拿到正文，实际：${textOf(res).slice(0, 200)}`);
+  A.eq(res.details?.via, "Playwright 本地渲染", "空输出后必须由 Playwright 接管");
+  A.has(textOf(res), JS_PARA.slice(0, 20), "正文由浏览器渲染得到");
+  A.has(textOf(res), "Lightpanda 渲染", "失败档里应写明先试过 Lightpanda");
+  const n = await countCalls(counter);
+  A.eq(n, 2, "空输出只允许重试一次（共 2 次调用）");
+  return `调用 ${n} 次 → via=${res.details?.via}`;
+});
+
+await test("15. Lightpanda 风控页 → 不重试，继续落到 Playwright", async () => {
+  if (!HAS_PLAYWRIGHT) return "跳过：本机没有 playwright（隔离 HOME 后不可见）";
+  const counter = join(ROOT, "lp-count-15");
+  const res = await withLp("bot", counter, () =>
+    callTool("d_reach_fetch", { url: `${base}/js-shell?case=15`, allow_private: true, max_chars: 4000 }),
+  );
+  A.ok(!res.isError, `风控页后应由后档拿到正文，实际：${textOf(res).slice(0, 200)}`);
+  A.eq(res.details?.via, "Playwright 本地渲染", "风控页后必须由 Playwright 接管");
+  const n = await countCalls(counter);
+  A.eq(n, 1, "风控页不得重试（只调用 1 次）");
+  A.has(textOf(res), "Lightpanda 渲染（反爬/验证码）", "风控页应被记成反爬档");
+  return `调用 ${n} 次 → via=${res.details?.via}`;
+});
+
+await test("16. Lightpanda 达标 → 直接采用，且正文不含结构标记", async () => {
+  const counter = join(ROOT, "lp-count-16");
+  const res = await withLp("ok", counter, () =>
+    callTool("d_reach_fetch", { url: `${base}/js-shell?case=16`, allow_private: true, max_chars: 4000 }),
+  );
+  A.ok(!res.isError, `应成功，实际：${textOf(res).slice(0, 200)}`);
+  A.eq(res.details?.via, "Lightpanda 本地渲染", "达标时应采用 Lightpanda");
+  const text = textOf(res);
+  A.hasNot(text, "RootWebArea", "清洗必须去掉结构角色");
+  A.hasNot(text, "[i]", "清洗必须去掉 [i] 标记");
+  A.has(text, "这是一段足够长的正文段落", "正文必须保留");
+  A.ok((await countCalls(counter)) === 1, "正文够长时不得重试");
+  return `via=${res.details?.via} chars=${res.details?.chars}`;
+});
+
+await test("17. 私网 URL 未传 allow_private → Lightpanda 一次都不调用", async () => {
+  const counter = join(ROOT, "lp-count-17");
+  const res = await withLp("ok", counter, () =>
+    callTool("d_reach_fetch", { url: `${base}/page`, max_chars: 4000 }),
+  );
+  A.eq(res.isError, true, "私网目标必须拒绝");
+  A.eq(await countCalls(counter), 0, "拒绝时不得调用本机渲染档");
+  return String(res.details?.blocked ?? "").slice(0, 60);
+});
+
+await test("18. Lightpanda 跳转进内网 → 必须拦下（单元层）", async () => {
+  const mod = await jiti.import(join(REPO, "plugin/index.ts"));
+  A.ok(typeof mod.viaLightpanda === "function", "viaLightpanda 未导出");
+  process.env.D_REACH_LIGHTPANDA = LP_STUB;
+  process.env.LP_TEST_MODE = "redirect";
+  process.env.LP_TEST_REDIRECT = `http://127.0.0.1:${PORT}/page`;
+  try {
+    const err = await A.rejects(
+      mod.viaLightpanda("https://example.com/"),
+      /跳转被拦下/,
+      "最终 URL 落在内网必须拒绝",
+    );
+    A.eq(err.cls, "network", "应归网络类失败");
+    var errMsg = String(err.message).split("\n")[0].slice(0, 70);
+  } finally {
+    delete process.env.D_REACH_LIGHTPANDA;
+    delete process.env.LP_TEST_MODE;
+    delete process.env.LP_TEST_REDIRECT;
+  }
+  const cleaned = mod.cleanSemanticTree(
+    "1 RootWebArea 'Title'\n 2 [i] link 'Learn more'\n 3 paragraph\n  4 'body text'\n 5 image",
+  );
+  A.eq(cleaned, "Title\nLearn more\nbody text", "清洗结果");
+  return `跳转被拦：${errMsg} | 清洗=${cleaned.split("\n").join("/")}`;
+});
+
+await test("19. 风控结论进备忘录 → 同站第二次不再调 Lightpanda", async () => {
+  if (!HAS_PLAYWRIGHT) return "跳过：本机没有 playwright（隔离 HOME 后不可见）";
+  const counter = join(ROOT, "lp-count-19");
+  const first = await withLp("bot", counter, () =>
+    callTool("d_reach_fetch", { url: `${base}/js-shell?case=19a`, allow_private: true, max_chars: 4000 }),
+  );
+  A.eq(await countCalls(counter), 1, "第一次要真试一次");
+  A.has(textOf(first), "Lightpanda 渲染（反爬/验证码）", "第一次应记成反爬档");
+
+  const second = await withLp(
+    "bot",
+    counter,
+    () =>
+      callTool("d_reach_fetch", { url: `${base}/js-shell?case=19b`, allow_private: true, max_chars: 4000 }),
+    { keepMemo: true },
+  );
+  A.ok(!second.isError, `第二次也要拿到正文，实际：${textOf(second).slice(0, 160)}`);
+  A.eq(second.details?.via, "Playwright 本地渲染", "第二次由 Playwright 接管");
+  A.eq(await countCalls(counter), 1, "6 小时内同站不应再捶 Lightpanda");
+  A.hasNot(textOf(second), "Lightpanda 渲染（反爬/验证码）", "跳过时不该再记一次失败档");
+  return `第一次 1 次调用，第二次 0 次 → via=${second.details?.via}`;
 });
 
 // ---------------------------------------------------------------- 收尾

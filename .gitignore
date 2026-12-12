@@ -35,3 +35,7 @@ node_modules/
 
 # pi agent local loop state
 .pi/
+
+# perf A/B 用的旧代码副本（含 node_modules 软链），只留本地
+perf/*/base-tree/
+perf/*/stub-tree/

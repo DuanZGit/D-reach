@@ -31,7 +31,7 @@ upstream:
 
 > **pi 用户**：本技能另有一个插件版（`plugin/index.ts`），五个工具已做成原生入口：
 > `d_reach`（检索，auto/quick/base/deep 四档；实际请求数受默认启用清单影响）、
-> `d_reach_fetch`（抓 URL，十档自动降级：微信直连 → cookie 注入 → curl → **Playwright 本地渲染** →
+> `d_reach_fetch`（抓 URL，十一档自动降级：微信直连 → cookie 注入 → curl → **Lightpanda 本地渲染** → **Playwright 本地渲染** →
 > TinyFish → Parallel fetch → Jina → markdown.new → BrightData → archive.today）、
 > `d_reach_quota`（额度+健康）、`d_reach_social`（B站/国内版 XHS 登录态体检与搜索）、`d_reach_decide`（基于网页证据的类型化判断）。**装了插件时优先用工具，不必读本文件**；没装就用下面的命令。
 >

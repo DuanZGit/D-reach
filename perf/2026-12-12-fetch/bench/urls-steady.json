@@ -1,0 +1,12 @@
+[
+ {
+  "id": "36kr",
+  "url": "https://www.36kr.com/p/2987398741526277",
+  "note": "追加：curl/Playwright/Parallel 全空，落到 Jina"
+ },
+ {
+  "id": "producthunt",
+  "url": "https://www.producthunt.com/",
+  "note": "追加：curl 网络不通，Playwright 判反爬"
+ }
+]

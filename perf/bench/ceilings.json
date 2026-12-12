@@ -5,5 +5,16 @@
  "gateway_api_state::state_p75": 4.0,
  "pipeline::total_p75": 330.0,
  "pipeline::python3_execve": 4,
- "pipeline::route_config_execve": 1
+ "pipeline::route_config_execve": 1,
+ "fetch::example::ms_p75": 875.0,
+ "fetch::hn::ms_p75": 1057.0,
+ "fetch::sspai::ms_p75": 2277.0,
+ "fetch::bilibili::ms_p75": 575.0,
+ "fetch::gh-trending::ms_p75": 2492.0,
+ "fetch::gh-readme::ms_p75": 1485.0,
+ "fetch::ruanyifeng::ms_p75": 973.0,
+ "fetch::tieba::ms_p75": 7611.0,
+ "fetch::zhihu::ms_p75": 6801.0,
+ "fetch::36kr::ms_p75": 9395.0,
+ "fetch::producthunt::ms_p75": 8344.0
 }

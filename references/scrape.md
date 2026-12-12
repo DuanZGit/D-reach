@@ -44,7 +44,7 @@ node "$SKILLS/d-reach/plugin/scripts/render.mjs" "$URL"
 `<noscript>` 在真浏览器里是没意义的，渲染前要整块删掉 —— 脚本启用时浏览器把它当原始文本，
 innerText 会把里面的整段 JS 吐出来（实测淘宝搜索页吐了 4 万字 JS 冒充正文）。
 
-装了 pi 插件就直接 `d_reach_fetch`，上面十档和判据它内部都做了，不用手写。
+装了 pi 插件就直接 `d_reach_fetch`，上面十一档和判据它内部都做了，不用手写。
 
 ## markdown.new（Jina 的等价备选）
 
