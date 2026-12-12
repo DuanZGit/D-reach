@@ -1,0 +1,80 @@
+{
+ "label": "p9A",
+ "tree": "/home/duanz/projects/d-reach/perf/2026-12-12-search/base-tree",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-v2t2Y9"
+ },
+ "startedAt": "2026-12-11T18:56:34.950Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "best mechanical keyboard for programming 2026",
+   "label": "p9A",
+   "wallMs": 4787,
+   "toolSecs": 2.318,
+   "cached": false,
+   "ok": true,
+   "textBytes": 5318,
+   "channels": [
+    "Hacker News（深技术讨论）:zero:0",
+    "知乎站内搜索（开放平台官方 API）:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5",
+    "B 站视频（实测/教程/评测）:zero:0"
+   ],
+   "phases": {
+    "rewrite": 2389,
+    "rewrite-block": 2391,
+    "allowlist": 59,
+    "startup": 66,
+    "chan:zhihu": 713,
+    "chan:hn": 759,
+    "chan:tavily:zh": 1056,
+    "chan:bili": 1210,
+    "chan:anysearch:zh": 1432,
+    "chan:anysearch:en": 1589,
+    "chan:parallel:en": 1825,
+    "chan:tf:en": 1893,
+    "chan:parallel:zh": 1898,
+    "chan:tf:zh": 2046,
+    "chan:tavily:en": 2165,
+    "wait": 2154,
+    "merge": 60,
+    "total": 4786,
+    "fanout": 2318,
+    "persist": 4,
+    "render": 0
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 4787,
+   "p75": 4787,
+   "p95": 4787
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 2.3,
+   "p75": 2.3,
+   "p95": 2.3
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 5318,
+   "p75": 5318,
+   "p95": 5318
+  }
+ }
+}

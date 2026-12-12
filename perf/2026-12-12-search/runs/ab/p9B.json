@@ -1,0 +1,80 @@
+{
+ "label": "p9",
+ "tree": "/home/duanz/projects/d-reach",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-798SqW"
+ },
+ "startedAt": "2026-12-11T18:58:40.862Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "best mechanical keyboard for programming 2026",
+   "label": "p9",
+   "wallMs": 4796,
+   "toolSecs": 3.184,
+   "cached": false,
+   "ok": true,
+   "textBytes": 4953,
+   "channels": [
+    "Hacker News（深技术讨论）:zero:0",
+    "知乎站内搜索（开放平台官方 API）:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5",
+    "国内版小红书（真实体验/种草/避坑）:ok:5"
+   ],
+   "phases": {
+    "rewrite": 1518,
+    "rewrite-block": 1520,
+    "allowlist": 78,
+    "startup": 77,
+    "chan:zhihu": 596,
+    "chan:hn": 736,
+    "chan:tavily:en": 1055,
+    "chan:tavily:zh": 1104,
+    "chan:anysearch:zh": 1344,
+    "chan:tf:zh": 1409,
+    "chan:tf:en": 1677,
+    "chan:parallel:en": 1781,
+    "chan:parallel:zh": 1823,
+    "chan:xhs": 2034,
+    "chan:anysearch:en": 2964,
+    "wait": 2959,
+    "merge": 107,
+    "total": 4795,
+    "fanout": 3184,
+    "persist": 8,
+    "render": 1
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 4796,
+   "p75": 4796,
+   "p95": 4796
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 3.2,
+   "p75": 3.2,
+   "p95": 3.2
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 4953,
+   "p75": 4953,
+   "p95": 4953
+  }
+ }
+}

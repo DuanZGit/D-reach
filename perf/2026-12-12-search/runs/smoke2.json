@@ -1,0 +1,73 @@
+{
+ "label": "smoke",
+ "tree": "/home/duanz/projects/d-reach/perf/2026-12-12-search/base-tree",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "tf,parallel,anysearch,tavily",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-L0FBmS"
+ },
+ "startedAt": "2026-12-11T18:42:12.957Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "Bambu Studio 导入自定义预设 JSON 格式",
+   "label": "smoke",
+   "wallMs": 10922,
+   "toolSecs": 8.425,
+   "cached": false,
+   "ok": true,
+   "textBytes": 4437,
+   "channels": [
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:ok:5",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:ok:5",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:1",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 2487,
+    "rewrite-block": 2492,
+    "startup": 74,
+    "chan:anysearch:zh": 1141,
+    "chan:anysearch:en": 1319,
+    "chan:tavily:zh": 1777,
+    "chan:tf:zh": 1808,
+    "chan:tf:en": 2392,
+    "chan:parallel:en": 2494,
+    "chan:parallel:zh": 2658,
+    "chan:tavily:en": 8228,
+    "wait": 8224,
+    "merge": 87,
+    "total": 10921,
+    "fanout": 8425,
+    "persist": 2,
+    "render": 0
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 10922,
+   "p75": 10922,
+   "p95": 10922
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 8.4,
+   "p75": 8.4,
+   "p95": 8.4
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 4437,
+   "p75": 4437,
+   "p95": 4437
+  }
+ }
+}

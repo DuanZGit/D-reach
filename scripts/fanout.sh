@@ -31,6 +31,30 @@
 
 set -u
 
+# ---------- 分段计时（D_REACH_TIMING=1 时开，默认零开销） ----------
+# 一次检索的时间拆解要能落到文件里：插件侧看 rewrite/allowlist/fanout/render，
+# fanout 侧看 startup/每路通道/wait/merge。默认关 = 不写文件、不打印。
+_TIMING_FILE="${D_REACH_TIMING_FILE:-/tmp/dreach-timing.log}"
+_TIMING_ON="${D_REACH_TIMING:-0}"
+_now_ms() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then _NOW=${EPOCHREALTIME/[.,]/}; _NOW=${_NOW:0:13}
+  else _NOW=$(date +%s%3N); fi
+}
+if [ "$_TIMING_ON" = "1" ]; then _now_ms; _T_START="$_NOW"; else _T_START=""; fi
+_timing() {  # $1=label $2=耗时ms；只在计时开启时写，默认零开销
+  [ -n "$_T_START" ] || return 0
+  printf 'fanout\t%s\t%s\n' "$1" "$2" >>"$_TIMING_FILE" 2>/dev/null
+}
+_run_chan() {  # $1=label $2=函数名；计时关闭时直接跑，不做任何算术
+  if [ -n "$_T_START" ]; then
+    local _cs _rc; _now_ms; _cs=$_NOW
+    "$2"; _rc=$?
+    _now_ms; _timing "chan:$1" $((_NOW - _cs))
+    return $_rc
+  fi
+  "$2"
+}
+
 # 解析自身软链再取目录：plugin/scripts 里是逐文件软链（指向本技能真目录），
 # 直接取 dirname($0) 会停在 plugin/scripts，那里没有 route_config.py 这类新加脚本。
 _SELF=$(readlink -f -- "$0" 2>/dev/null) || _SELF="$0"
@@ -525,7 +549,7 @@ PYQ
 f_tf() {   # TinyFish Search（官方 hosted MCP，$0/次；JSON-RPC tools/call search）
   gate tinyfish || return 0
   TF_KEY="$TF_KEY" timeout --foreground 25 python3 - "$ENQ" > "$TMP/tf.json" 2>"$TMP/tf.err" <<'PYEOF'
-import json, os, sys, time, urllib.request
+import json, os, sys, threading, time, urllib.request
 
 q = sys.argv[1]
 key = os.environ["TF_KEY"]
@@ -548,7 +572,8 @@ def rpc(payload, session=None):
 sid, _ = rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize",
      "params": {"protocolVersion": "2025-03-26", "capabilities": {},
                 "clientInfo": {"name": "d-reach-fanout", "version": "1.0"}}})
-rpc({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
+# notifications/initialized 是单向通知，tools/call 不依赖它被确认；后台发，省掉一次完整 RTT（本机 ~0.5s）。
+threading.Thread(target=rpc, args=({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid), daemon=True).start()
 sys.stdout.write(rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
      "params": {"name": "search",
                 "arguments": {"query": q,
@@ -854,21 +879,22 @@ launch() {   # $1 = 函数名；失败不拖垮整体
     *" $key "*)
       if [ "$DUAL" = "1" ]; then
         # 通用网页通道：中文版、英文版各打一次，各写各的子目录，渲染时合并
-        ( TMP="$TMP/zh"; Q="$ZHQ"; ENQ="$ZHQ"; "$fn" ) &
+        ( TMP="$TMP/zh"; Q="$ZHQ"; ENQ="$ZHQ"; _run_chan "$key:zh" "$fn" ) &
         if [ "$key" = "brave" ]; then
           # Brave 免费套餐限制 1 QPS：英文子进程错峰 1.1s 避免并发撞 429
-          ( sleep 1.1; TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+          ( sleep 1.1; TMP="$TMP/en"; Q="$ENQ"; _run_chan "$key:en" "$fn" ) &
         else
-          ( TMP="$TMP/en"; Q="$ENQ"; "$fn" ) &
+          ( TMP="$TMP/en"; Q="$ENQ"; _run_chan "$key:en" "$fn" ) &
         fi
         return 0
       fi ;;
   esac
-  ( "$fn" ) &
+  ( _run_chan "$key" "$fn" ) &
 }
 # 本轮起始时间必须在 launch 之前确定（调用方已给就沿用，比如插件那边能算得更准）
 [ -n "${D_REACH_T0:-}" ] || D_REACH_T0=$(date +%s)
 export D_REACH_T0
+if [ -n "$_T_START" ]; then _timing startup $(( $(date +%s%3N) - _T_START )); fi
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
@@ -894,7 +920,9 @@ wait_stragglers() {
   wait "$wd" 2>/dev/null || true
 }
 
+_wait_t0=""; if [ -n "$_T_START" ]; then _now_ms; _wait_t0=$_NOW; fi
 wait_stragglers
+if [ -n "$_T_START" ]; then _now_ms; _timing wait $((_NOW - _wait_t0)); fi
 
 # ---------- 渲染 ----------
 # 脚本指纹：通道的「这路坏了/要登录」结论绑定它。改了脚本旧结论自动作废，
@@ -902,6 +930,7 @@ wait_stragglers
 D_REACH_FP=$(cat "$DIR/fanout.sh" "$DIR/route_config.py" | md5sum 2>/dev/null | cut -c1-8)
 export D_REACH_FP
 
+_merge_t0=""; if [ -n "$_T_START" ]; then _now_ms; _merge_t0=$_NOW; fi
 D_REACH_ZHQ="$ZHQ" D_REACH_ENQ="$ENQ" D_REACH_DUAL="$DUAL" D_REACH_BILINGUAL="$BILINGUAL" \
 python3 - "$TMP" "$Q" "$N" "$DEEP" "$ON" "$DEFAULT_DISABLED" <<'PY'
 import contextlib, fcntl, json, os, re, sys, html, pathlib, time
@@ -2080,6 +2109,10 @@ try:
 except Exception:
     pass
 PY
+
+if [ -n "$_T_START" ]; then
+  _now_ms; _timing merge $((_NOW - _merge_t0)); _timing total $((_NOW - _T_START))
+fi
 
 # 跑完自动校准官方额度（本地计数 ≠ 厂商剩余；校准结果写入 quota.json 的 _official 段）
 # 改为后台跑：它只是校准，不该让本轮检索多等一次网络往返。

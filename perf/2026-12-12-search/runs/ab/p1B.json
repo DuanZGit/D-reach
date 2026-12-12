@@ -1,0 +1,78 @@
+{
+ "label": "p1",
+ "tree": "/home/duanz/projects/d-reach",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-QuacW2"
+ },
+ "startedAt": "2026-12-11T18:57:20.627Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "react server components streaming performance",
+   "label": "p1",
+   "wallMs": 4431,
+   "toolSecs": 1.86,
+   "cached": false,
+   "ok": true,
+   "textBytes": 5171,
+   "channels": [
+    "GitHub 仓库搜索（★ 排序，免 Key）:ok:5",
+    "Hacker News（深技术讨论）:zero:0",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 2482,
+    "rewrite-block": 2483,
+    "allowlist": 75,
+    "startup": 55,
+    "chan:hn": 749,
+    "chan:tavily:zh": 1198,
+    "chan:tavily:en": 1265,
+    "chan:anysearch:en": 1309,
+    "chan:tf:zh": 1396,
+    "chan:gh": 1440,
+    "chan:tf:en": 1525,
+    "chan:anysearch:zh": 1670,
+    "chan:parallel:zh": 1700,
+    "chan:parallel:en": 1732,
+    "wait": 1734,
+    "merge": 52,
+    "total": 4430,
+    "fanout": 1860,
+    "persist": 5,
+    "render": 1
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 4431,
+   "p75": 4431,
+   "p95": 4431
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 1.9,
+   "p75": 1.9,
+   "p95": 1.9
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 5171,
+   "p75": 5171,
+   "p95": 5171
+  }
+ }
+}

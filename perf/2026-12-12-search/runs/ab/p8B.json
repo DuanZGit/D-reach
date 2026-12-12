@@ -1,0 +1,78 @@
+{
+ "label": "p8",
+ "tree": "/home/duanz/projects/d-reach",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-iXl3Bj"
+ },
+ "startedAt": "2026-12-11T18:58:30.385Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "Claude Code hooks 怎么用",
+   "label": "p8",
+   "wallMs": 4816,
+   "toolSecs": 3.477,
+   "cached": false,
+   "ok": true,
+   "textBytes": 4135,
+   "channels": [
+    "GitHub 仓库搜索（★ 排序，免 Key）:ok:5",
+    "Firecrawl Developer Index（编程一手源 70M+）:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 1271,
+    "rewrite-block": 1272,
+    "allowlist": 60,
+    "startup": 79,
+    "chan:tavily:zh": 1052,
+    "chan:anysearch:en": 1379,
+    "chan:gh": 1428,
+    "chan:anysearch:zh": 1450,
+    "chan:tavily:en": 1736,
+    "chan:parallel:en": 1767,
+    "chan:parallel:zh": 1940,
+    "chan:tf:zh": 1957,
+    "chan:fcdev": 2210,
+    "chan:tf:en": 3312,
+    "wait": 3291,
+    "merge": 69,
+    "total": 4815,
+    "fanout": 3477,
+    "persist": 2,
+    "render": 0
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 4816,
+   "p75": 4816,
+   "p95": 4816
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 3.5,
+   "p75": 3.5,
+   "p95": 3.5
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 4135,
+   "p75": 4135,
+   "p95": 4135
+  }
+ }
+}

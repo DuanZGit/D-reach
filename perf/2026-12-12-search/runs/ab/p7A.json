@@ -1,0 +1,80 @@
+{
+ "label": "p7A",
+ "tree": "/home/duanz/projects/d-reach/perf/2026-12-12-search/base-tree",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-nkE3k5"
+ },
+ "startedAt": "2026-12-11T18:56:06.445Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "2026 家用 NAS 选购 推荐",
+   "label": "p7A",
+   "wallMs": 10945,
+   "toolSecs": 9.255,
+   "cached": false,
+   "ok": true,
+   "textBytes": 5345,
+   "channels": [
+    "知乎站内搜索（开放平台官方 API）:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5",
+    "国内版小红书（真实体验/种草/避坑）:ok:5",
+    "B 站视频（实测/教程/评测）:zero:0"
+   ],
+   "phases": {
+    "rewrite": 1576,
+    "rewrite-block": 1578,
+    "allowlist": 102,
+    "startup": 107,
+    "chan:zhihu": 554,
+    "chan:anysearch:zh": 1431,
+    "chan:anysearch:en": 1604,
+    "chan:tf:en": 2017,
+    "chan:tf:zh": 2051,
+    "chan:parallel:en": 2097,
+    "chan:parallel:zh": 2141,
+    "chan:bili": 2181,
+    "chan:xhs": 2638,
+    "chan:tavily:en": 4092,
+    "chan:tavily:zh": 8984,
+    "wait": 8975,
+    "merge": 141,
+    "total": 10945,
+    "fanout": 9255,
+    "persist": 4,
+    "render": 0
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 10945,
+   "p75": 10945,
+   "p95": 10945
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 9.3,
+   "p75": 9.3,
+   "p95": 9.3
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 5345,
+   "p75": 5345,
+   "p95": 5345
+  }
+ }
+}

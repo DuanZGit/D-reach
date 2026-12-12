@@ -1,0 +1,80 @@
+{
+ "label": "p0A",
+ "tree": "/home/duanz/projects/d-reach/perf/2026-12-12-search/base-tree",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-Vc0YXQ"
+ },
+ "startedAt": "2026-12-11T18:54:19.577Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "Bambu Studio 导入自定义预设 JSON 格式",
+   "label": "p0A",
+   "wallMs": 7213,
+   "toolSecs": 4.477,
+   "cached": false,
+   "ok": true,
+   "textBytes": 5019,
+   "channels": [
+    "GitHub 仓库搜索（★ 排序，免 Key）:zero:0",
+    "Firecrawl Developer Index（编程一手源 70M+）:ok:5",
+    "StackExchange（报错排障）:zero:0",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 2652,
+    "rewrite-block": 2654,
+    "allowlist": 73,
+    "startup": 77,
+    "chan:se": 850,
+    "chan:fcdev": 1377,
+    "chan:anysearch:en": 1391,
+    "chan:anysearch:zh": 1589,
+    "chan:parallel:zh": 1762,
+    "chan:parallel:en": 1861,
+    "chan:gh": 2114,
+    "chan:tavily:en": 2474,
+    "chan:tf:en": 3133,
+    "chan:tf:zh": 3894,
+    "chan:tavily:zh": 4288,
+    "wait": 4286,
+    "merge": 87,
+    "total": 7212,
+    "fanout": 4476,
+    "persist": 4,
+    "render": 1
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 1,
+   "p50": 7213,
+   "p75": 7213,
+   "p95": 7213
+  },
+  "toolSecs": {
+   "n": 1,
+   "p50": 4.5,
+   "p75": 4.5,
+   "p95": 4.5
+  },
+  "textBytes": {
+   "n": 1,
+   "p50": 5019,
+   "p75": 5019,
+   "p95": 5019
+  }
+ }
+}

@@ -1,0 +1,124 @@
+{
+ "label": "stub-base",
+ "tree": "/home/duanz/projects/d-reach/perf/2026-12-12-search/stub-tree",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-hyAXrz"
+ },
+ "startedAt": "2026-12-11T18:47:17.559Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "Bambu Studio 导入自定义预设 JSON 格式",
+   "label": "stub-base",
+   "wallMs": 2531,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 2504,
+    "rewrite-block": 2513
+   }
+  },
+  {
+   "i": 1,
+   "query": "react server components streaming performance",
+   "label": "stub-base",
+   "wallMs": 1633,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 1626,
+    "rewrite-block": 1626
+   }
+  },
+  {
+   "i": 2,
+   "query": "2026 家用 NAS 选购 推荐",
+   "label": "stub-base",
+   "wallMs": 1335,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 1324,
+    "rewrite-block": 1325
+   }
+  },
+  {
+   "i": 3,
+   "query": "Claude Code hooks 怎么用",
+   "label": "stub-base",
+   "wallMs": 1328,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 1319,
+    "rewrite-block": 1319
+   }
+  },
+  {
+   "i": 4,
+   "query": "best mechanical keyboard for programming 2026",
+   "label": "stub-base",
+   "wallMs": 2206,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 2191,
+    "rewrite-block": 2192
+   }
+  },
+  {
+   "i": 5,
+   "query": "Bambu Studio 导入自定义预设 JSON 格式",
+   "label": "stub-base",
+   "wallMs": 2540,
+   "toolSecs": null,
+   "cached": false,
+   "ok": false,
+   "textBytes": 84,
+   "channels": [],
+   "phases": {
+    "rewrite": 2529,
+    "rewrite-block": 2529
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 6,
+   "p50": 1919.5,
+   "p75": 2449.8,
+   "p95": 2537.8
+  },
+  "toolSecs": {
+   "n": 0,
+   "p50": null,
+   "p75": null,
+   "p95": null
+  },
+  "textBytes": {
+   "n": 6,
+   "p50": 84,
+   "p75": 84,
+   "p95": 84
+  }
+ }
+}

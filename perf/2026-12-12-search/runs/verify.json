@@ -1,0 +1,112 @@
+{
+ "label": "verify",
+ "tree": "/home/duanz/projects/d-reach",
+ "model": "magpie/group/df-jev",
+ "profile": "auto",
+ "channels": "tf,parallel,anysearch,tavily",
+ "isolation": {
+  "home": "/home/duanz",
+  "root": "/tmp/dreach-bench-eRkowH"
+ },
+ "startedAt": "2026-12-11T18:52:16.201Z",
+ "runs": [
+  {
+   "i": 0,
+   "query": "Bambu Studio 导入自定义预设 JSON 格式",
+   "label": "verify",
+   "wallMs": 6898,
+   "toolSecs": 5.107,
+   "cached": false,
+   "ok": true,
+   "textBytes": 4763,
+   "channels": [
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:ok:5",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 1763,
+    "rewrite-block": 1770,
+    "startup": 122,
+    "chan:anysearch:en": 1429,
+    "chan:anysearch:zh": 1479,
+    "chan:tf:zh": 1627,
+    "chan:parallel:zh": 1973,
+    "chan:tavily:zh": 2000,
+    "chan:parallel:en": 2107,
+    "chan:tavily:en": 2529,
+    "chan:tf:en": 4851,
+    "wait": 4843,
+    "merge": 92,
+    "total": 6897,
+    "fanout": 5106,
+    "persist": 11,
+    "render": 1
+   }
+  },
+  {
+   "i": 1,
+   "query": "react server components streaming performance",
+   "label": "verify",
+   "wallMs": 4096,
+   "toolSecs": 2.072,
+   "cached": false,
+   "ok": true,
+   "textBytes": 4902,
+   "channels": [
+    "TinyFish Search（官方 hosted MCP，$0/次） · 中文检索:ok:5",
+    "TinyFish Search（官方 hosted MCP，$0/次） · 英文检索:ok:5",
+    "Tavily keyless（无账号，正文摘录） · 中文检索:fail:0",
+    "Tavily keyless（无账号，正文摘录） · 英文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 中文检索:fail:0",
+    "Parallel MCP（无 key，excerpts + 日期） · 英文检索:fail:0",
+    "AnySearch（1000 次/天，20+ 垂直域） · 中文检索:ok:5",
+    "AnySearch（1000 次/天，20+ 垂直域） · 英文检索:ok:5"
+   ],
+   "phases": {
+    "rewrite": 2020,
+    "rewrite-block": 2021,
+    "startup": 92,
+    "chan:tavily:zh": 1098,
+    "chan:tf:en": 1324,
+    "chan:anysearch:en": 1370,
+    "chan:tf:zh": 1416,
+    "chan:anysearch:zh": 1435,
+    "chan:tavily:en": 1500,
+    "chan:parallel:zh": 1866,
+    "chan:parallel:en": 1882,
+    "wait": 1882,
+    "merge": 68,
+    "total": 4096,
+    "fanout": 2072,
+    "persist": 2,
+    "render": 0
+   }
+  }
+ ],
+ "summary": {
+  "wallMs": {
+   "n": 2,
+   "p50": 5497,
+   "p75": 6197.5,
+   "p95": 6757.9
+  },
+  "toolSecs": {
+   "n": 2,
+   "p50": 3.6,
+   "p75": 4.3,
+   "p95": 5
+  },
+  "textBytes": {
+   "n": 2,
+   "p50": 4832.5,
+   "p75": 4867.3,
+   "p95": 4895.1
+  }
+ }
+}
