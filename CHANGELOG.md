@@ -2,7 +2,12 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.0.4`
+当前版本：`1.0.5`
+
+## 1.0.5 — 2026-12-12
+
+- perf(search): MCP 免握手直发 tools/call、initialized 通知后台发；D_REACH_TIMING 分段计时埋点 (851ed0f)
+- feat(fetch): curl 之后加 Lightpanda 渲染档（十一档），风控站 6 小时备忘录；集成用例 14–19 + fetch 棘轮 (37c759d)
 
 ## 1.0.4 — 2026-12-06
 
