@@ -47,6 +47,8 @@ const checkDirPath = () => process.env.D_REACH_CHECK_DIR || join(DATA_DIR, "chec
 const PWA_DIRS = [
   process.env.D_REACH_PWA_DIR,
   process.env.PI_WEB_ACCESS_DIR,
+  // 自带依赖（package.json dependencies）：pi 不再把 pi-web-access 当扩展加载，只当库用
+  join(HERE, "..", "node_modules", "pi-web-access"),
   join(homedir(), ".pi", "agent", "npm", "node_modules", "pi-web-access"),
   join(homedir(), ".pi", "agent", "node_modules", "pi-web-access"),
 ].filter((x): x is string => Boolean(x));
