@@ -1,23 +1,13 @@
 ---
 name: d-reach
 description: >
-  统一搜索与爬取路由器，覆盖中英文网页搜索、社交媒体（国内版 XHS/B站/微博/Twitter/Reddit）、
-  GitHub 仓库、视频字幕、股票行情和任意网页抓取。整合百度千帆、xhs CLI、Exa、LangSearch、Firecrawl、
-  Jina Reader、gh CLI、DeepWiki、yt-dlp、bili 等通道。
-  **执行纪律（L2 起）**：先跑 `scripts/fanout.sh "<query>"`，实际路由由 `~/.agent-reach/fanout-defaults.json` 的正向清单决定；
-  未配置时最多运行 22 条 base 路由。L3 可追加 `--deep`，最多扩展到 27 条注册路由（3 路限额通道 + 知乎热榜/直答）。
-  禁止一条一条串行 curl（实测串行 3 路 2.95s vs 并行 1.30s），禁止没铺开就下结论。
-  **调研纪律**：做方案调研/选型时，第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名），
-  只写约束（硬件/平台/任务/时间/预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。
-  只要用户想搜（搜/查/找/search/搜索/查一下/帮我搜）、想爬或抓网页内容（爬/抓/scrape/提取数据）、
-  想读一篇文章或链接（读一下/打开这个/看看链接）、想查社交平台内容（小红书/B站/微博/推特/Reddit）、
-  想找 GitHub 仓库或代码、想要视频字幕、想查股票行情，或者需要任何需要当前网络信息的调研——
-  即使用户没有点名具体平台，也使用本技能。
-  口语变体同样算触发：全网看一下 / 去网上看看 / 看看有没有 / 有没有类似（项目·插件·工具）/ 现成的吗 /
-  帮我找个 / 找一下有没有 / 查一下是不是真的 / 对比一下几个方案 / 求推荐。判据是「结论是否依赖当前网络上的信息」，
-  不是词面本身——只要依赖外部信息就走本技能，先 read 本 SKILL.md 再用路由表选通道，
-  不要直接调内置 web_search / fetch_content（那会绕开额度记账与免费通道优先原则）。
-  不要用于有独立触发词的领域技能：食谱/健康（DK）、个股分析流程（gushen）、深度研究报告（research）。
+  统一搜索与爬取路由器：网页搜索（中英）、社交媒体（小红书/B站/微博/Twitter/Reddit）、GitHub 仓库、
+  视频字幕、股票行情、任意网页抓取；整合千帆 / xhs CLI / Exa / LangSearch / Firecrawl / Jina Reader /
+  gh CLI / DeepWiki / yt-dlp / bili 等通道。
+  只要结论依赖当前网络上的信息就用本技能——搜 / 查 / 找 / 爬 / 抓 / 读链接 / 看看有没有 / 有没有类似的 /
+  对比几个方案 / 求推荐都算，不必点名平台；不要直接调内置 web_search / fetch_content。
+  执行纪律（fanout 并行、限额通道、调研时 query 不含产品名）见正文，用前先 read 本 SKILL.md。
+  不用于有独立触发词的领域技能：食谱健康（DK）、个股分析（gushen）、深度研究报告（research）。
 license: MIT
 metadata:
   openclaw:
