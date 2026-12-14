@@ -2,10 +2,11 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.0.5`
+当前版本：`1.0.6`
 
-## 未发布
+## 1.0.6 — 2026-12-14
 
+- docs: English-default README (README.md=EN, README.zh-CN.md=中文), English npm description (d0d78d2)
 - opus55-migrate: pi-web-access 改为 d-reach 自带依赖，pi 不再把它当扩展加载 (c54d556)
 - opus55-migrate: 精简 d-reach 描述，执行纪律移入正文 (9e33cba)
 

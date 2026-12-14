@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>Currently <code><!-- AUTO:version -->1.0.5<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-14<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
+<p align="center"><sub>Currently <code><!-- AUTO:version -->1.0.6<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-14<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
 
 ---
 
