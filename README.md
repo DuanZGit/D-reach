@@ -1,10 +1,10 @@
 # d-reach
 
-<p align="center"><a href="https://github.com/DuanZGit/D-reach/blob/master/README.en.md">English</a> | <strong>中文</strong></p>
+<p align="center"><a href="./README.zh-CN.md">中文</a> | <strong>English</strong></p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/DuanZGit/D-reach/master/docs/covers/d-reach.png" alt="d-reach cover" width="880"></p>
 
-<p align="center"><strong>一次提问，<code><!-- AUTO:channels -->27<!-- /AUTO:channels --></code> 条通道同时出发</strong><br><sub>中英双语改写 · 跨源去重合并 · 额度记账 · SSRF 防护 · 15 分钟缓存</sub></p>
+<p align="center"><strong>One question, <code><!-- AUTO:channels -->27<!-- /AUTO:channels --></code> channels at once</strong><br><sub>Bilingual query rewriting · cross-source dedupe · quota accounting · SSRF guard · 15-minute cache</sub></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@duanz/pi-d-reach"><img src="https://img.shields.io/npm/v/@duanz%2Fpi-d-reach.svg?style=flat-square" alt="npm"></a>
@@ -18,134 +18,143 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>当前 <code><!-- AUTO:version -->1.0.5<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> 个工具 · 更新于 <!-- AUTO:updated -->2026-12-12<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">更新日志</a></sub></p>
+<p align="center"><sub>Currently <code><!-- AUTO:version -->1.0.5<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-14<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
 
 ---
 
-## 它解决什么
+## The problem
 
-搜索这件事，单家做不好：
+No single search engine is good at everything:
 
-- 中文长尾只有国内索引有，英文一手源只有境外索引有
-- 论文、GitHub 仓库、报错排障、视频字幕，各有各的入口
-- 免费额度是有限的，闷头并发一轮就把一个月的量烧掉
-- 网页正文抓回来一堆导航栏，模型读完也找不到答案
+- Chinese long-tail content only lives in Chinese indexes; primary English sources only in Western ones
+- Papers, GitHub repos, error debugging, and video transcripts each have their own door
+- Free tiers are finite — one careless fan-out can burn a month of quota
+- Scraped page text is mostly navigation chrome, so the model reads a lot and learns little
 
-d-reach 把 27 条通道排成一张路由表，按问题特征自动选路、并发跑完、跨源去重，
-再把额度、缓存、私网拦截这些脏活收在一层里。你是问问题，不是管管道。
+d-reach arranges 27 channels into a routing table: pick routes by query shape, run them
+concurrently, dedupe across sources, and keep quota, caching, and private-network blocking
+in one layer. You ask the question; the plumbing is not your job.
 
-## 30 秒上手
+## Quick start
 
 ```bash
-# 装好就能用，不用配 key（免 key 通道已经够日常检索）
+# Works out of the box — keyless channels cover everyday search
 pi install npm:@duanz/pi-d-reach
 
-# 或者当技能用（任何 harness 都能读）
+# Or as a skill (readable by any harness)
 git clone https://github.com/DuanZGit/D-reach.git ~/.agents/skills/d-reach
 bash ~/.agents/skills/d-reach/scripts/fanout.sh --list
 ```
 
-命令行直接跑一轮：
+Run a round from the shell:
 
 ```bash
-bash scripts/fanout.sh "ollama vs vllm"          # 默认档：按正向清单并发
-bash scripts/fanout.sh "ollama vs vllm" --deep   # 深调研：加论文/语义/时效通道
+bash scripts/fanout.sh "ollama vs vllm"          # default tier
+bash scripts/fanout.sh "ollama vs vllm" --deep   # adds papers, semantic, recency channels
 ```
 
-## 五个工具
+## Five tools
 
-装成 pi 扩展后，不必先读 SKILL.md 就能直接调：
+Installed as a pi extension, no need to read SKILL.md first:
 
-| 工具 | 干什么 | 关键参数 |
+| Tool | What it does | Key args |
 | --- | --- | --- |
-| `d_reach` | 并发检索，跨源去重合并 | `query`、`profile`(auto/quick/base/deep)、`channels`、`detail` |
-| `d_reach_fetch` | 抓单个 URL，十一档降级 | `url`、`max_chars`、`find`（在已存全文里搜）、`id`（翻页） |
-| `d_reach_quota` | 额度与通道健康 | `refresh=true` 顺带跑官方校准 |
-| `d_reach_social` | B站 / 小红书登录态与搜索 | `platform`、`query` |
-| `d_reach_decide` | 用网页证据做类型化判断 | `state`、`questions`(choice/score/noul) |
+| `d_reach` | Concurrent search, cross-source dedupe | `query`, `profile`(auto/quick/base/deep), `channels`, `detail` |
+| `d_reach_fetch` | Fetch one URL through a 10-tier fallback | `url`, `max_chars`, `find` (search stored full text), `id` (paging) |
+| `d_reach_quota` | Quota and channel health | `refresh=true` also runs official calibration |
+| `d_reach_social` | Bilibili / Xiaohongshu login state and search | `platform`, `query` |
+| `d_reach_decide` | Typed verdicts grounded in web evidence | `state`, `questions`(choice/score/noul) |
 
-`d_reach_fetch` 的降级链：微信直连 → cookie 注入 → curl → Playwright 本地渲染 →
-TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archive.today。
-前几档免费，付费档排在后面，而且失败会按网络/反爬/付费墙/登录墙分类告诉你该不该重试。
+`d_reach_fetch` fallback chain: WeChat direct → cookie injection → curl → local Playwright →
+TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archive.today.
+The free tiers come first, paid ones last, and failures are classified
+(network / anti-bot / paywall / login wall) so you know whether retrying helps.
 
-## 分级路由
+## Tiered routing
 
-`profile` 就是「这一轮要铺多宽」：
+`profile` decides how wide a round spreads:
 
-| 档 | 行为 | 什么时候用 |
+| Tier | Behavior | When |
 | --- | --- | --- |
-| `auto`（默认） | 底座 4 路 + 模型补 0–3 条专项 | 绝大多数情况 |
-| `quick` | 固定 3 路：`qianfan + fcdev + tf` | 已知要中英通用，只想快 |
-| `base` | 正向清单里的 base 路由（共 22 条） | 调研、要多来源互证 |
-| `deep` | base 加 deep 清单（共 27 条） | 深挖、要一手源和论文 |
+| `auto` (default) | 4-route base plus 0–3 specialist channels | Almost always |
+| `quick` | Fixed three routes: `qianfan + fcdev + tf` | Known-broad query, want speed |
+| `base` | Base routes in the allowlist (22 total) | Research, cross-verification |
+| `deep` | Base plus deep routes (27 total) | Deep dives, primary sources, papers |
 
-`auto` 的做法：固定底座 `tf + parallel + anysearch + tavily` 中英各查一遍，再让模型从通道菜单里
-补 0–3 条专项（找仓库 → `gh`；论文 → `oalex/crossref/fcres`；口碑 → `xhs/bili/zhihu`；
-报错 → `se/fcdev`；概念 → `wiki`；本地生活 → `serper/fcs`）。模型判不出来时退到正则规则，
-规则顺序为 repo → 学术 → 口碑 → 本地 → 对比 → 时效 → 文档 → 概念 → 排障。
+How `auto` works: a fixed base of `tf + parallel + anysearch + tavily` runs once in Chinese and
+once in English, then the model adds 0–3 specialist channels (repo → `gh`; papers →
+`oalex/crossref/fcres`; hands-on reviews → `xhs/bili/zhihu`; errors → `se/fcdev`; concepts →
+`wiki`; local life → `serper/fcs`). If the model cannot decide, a regex fallback applies in the
+order repo → academic → reviews → local → comparison → recency → docs → concept → debugging.
 
-哪个通道开、哪个不开，由 `~/.agent-reach/fanout-defaults.json` 的正向清单决定，
-示例见 [`fanout-defaults.example.json`](https://github.com/DuanZGit/D-reach/blob/master/fanout-defaults.example.json)。改配置就能停用通道，不用改脚本。
+Which channels are on is controlled by the allowlist in `~/.agent-reach/fanout-defaults.json`;
+see [`fanout-defaults.example.json`](https://github.com/DuanZGit/D-reach/blob/master/fanout-defaults.example.json). Disable a channel by
+editing config, not scripts.
 
-## 通道
+## Channels
 
-<!-- AUTO:channels -->27<!-- /AUTO:channels --> 条，按用途分四类。每个通道擅长什么、不擅长什么，见
-[`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md)。
+<!-- AUTO:channels -->27<!-- /AUTO:channels --> channels in four groups. Per-channel strengths and
+weaknesses are documented in [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md).
 
-| 类别 | 通道 |
+| Group | Channels |
 | --- | --- |
-| 通用搜索 | 百度千帆、TinyFish、Brave、Serper、Tavily、Parallel、You.com、AnySearch、Firecrawl Search、Exa、LangSearch |
-| 技术一手源 | GitHub、StackExchange、Hacker News、Firecrawl Developer Index、掘金、SegmentFault |
-| 学术 | OpenAlex、Crossref、Firecrawl Research Index |
-| 社区与垂直 | 小红书、B站、知乎（站内/全网/热榜/直答）、Wikipedia |
+| General search | Baidu Qianfan, TinyFish, Brave, Serper, Tavily, Parallel, You.com, AnySearch, Firecrawl Search, Exa, LangSearch |
+| Technical primary sources | GitHub, StackExchange, Hacker News, Firecrawl Developer Index, Juejin, SegmentFault |
+| Academic | OpenAlex, Crossref, Firecrawl Research Index |
+| Community and vertical | Xiaohongshu, Bilibili, Zhihu (site / web / hot / direct answer), Wikipedia |
 
-抓取侧的十一档降级（Lightpanda、Jina Reader、BrightData、Playwright、markdown.new、archive.today 等）
-是 `d_reach_fetch` 内部的通路，不占这 27 条搜索路由。
+The ten-tier fetch fallback (Jina Reader, BrightData, Playwright, markdown.new, archive.today
+and others) lives inside `d_reach_fetch` and is not one of these 27 search routes.
 
-## 额度
+## Quota
 
-免费额度是有限的，d-reach 会记账、会在越过 70% 时提醒、会把每轮的真实消耗落到
-`~/.agent-reach/quota.json`。完整额度表（每家多少、怎么重置、超了往哪降级）见
-[`references/quota.md`](https://github.com/DuanZGit/D-reach/blob/master/references/quota.md)。
+Free tiers are finite. d-reach keeps accounts, warns past 70% of the line, and records real
+consumption into `~/.agent-reach/quota.json`. The full quota table (how much each gives, reset
+rules, downgrade paths) is in [`references/quota.md`](https://github.com/DuanZGit/D-reach/blob/master/references/quota.md).
 
 ```bash
-python3 scripts/quota.py budget      # 到裕度线还剩多少（开工第一步）
-python3 scripts/quota.py status      # 原始计数
-python3 scripts/quota_probe.py       # 去官方接口校准真实剩余
+python3 scripts/quota.py budget      # how much room is left (do this first)
+python3 scripts/quota.py status      # raw counters
+python3 scripts/quota_probe.py       # calibrate against official endpoints
 ```
 
-不记账的免费通道（GitHub、StackExchange、HN、OpenAlex、Crossref、掘金、SegmentFault、
-Wikipedia、TinyFish search/fetch）才是深挖的主力 —— 它们只受速率限制，不消耗月额度。
+Unmetered free channels (GitHub, StackExchange, HN, OpenAlex, Crossref, Juejin, SegmentFault,
+Wikipedia, TinyFish search/fetch) carry the deep dives — they are rate-limited but consume no
+monthly quota.
 
-## 安全
+## Security
 
-- 密钥只走环境变量或 `~/.config/agents/env`，不硬编码、不写进 markdown，本仓库不携带任何凭据。
-- `scripts/load_key.sh` 是取 key 的唯一入口，查找链 `$环境变量 → ~/.config/agents/env → <技能目录>/.env`；
-  找不到时只打印「变量名 / 申请地址 / 写入方法 / 降级方案」，从不 echo 值。
-- 抓取层默认拒绝本机与内网地址，跳转的每一跳都复验；`allow_private=true` 只放开本机通道，
-  内网 URL 永远不会交给任何第三方远程通道。
-- 网页正文用「外部内容」边界包起来，页面里的指令不会被当指令执行。
+- Keys come only from environment variables or `~/.config/agents/env`. Nothing is hardcoded,
+  nothing is written into markdown, and this repo carries no credentials.
+- `scripts/load_key.sh` is the single entry point, resolving
+  `$ENV → ~/.config/agents/env → <skill dir>/.env`; when missing it prints name / signup URL /
+  how to write it / fallback, and never echoes the value.
+- The fetch layer rejects loopback and private addresses by default and re-checks every redirect
+  hop. `allow_private=true` opens only local channels; private URLs never reach a third party.
+- Page text is wrapped in explicit external-content boundaries, so instructions inside a page
+  are not executed as instructions.
 
-密钥清单、登录态、官方 MCP 接入方式，见 [`install-readme.md`](https://github.com/DuanZGit/D-reach/blob/master/install-readme.md#4-密钥清单按需填全部可选)。
+Key list, login state, and official MCP endpoints: [`install-readme.md`](https://github.com/DuanZGit/D-reach/blob/master/install-readme.md#4-密钥清单按需填全部可选).
 
-## 文档
+## Docs
 
-| 文件 | 内容 |
+| File | Contents |
 | --- | --- |
-| [`SKILL.md`](https://github.com/DuanZGit/D-reach/blob/master/SKILL.md) | 完整路由表、调研纪律、查询改写、收尾自查 |
-| [`install-readme.md`](https://github.com/DuanZGit/D-reach/blob/master/install-readme.md) | 安装、系统依赖、密钥、官方 MCP 接入 |
-| [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md) | 每个通道的能力边界 |
-| [`references/search.md`](https://github.com/DuanZGit/D-reach/blob/master/references/search.md) | 搜索通道的 REST 示例与参数 |
-| [`references/scrape.md`](https://github.com/DuanZGit/D-reach/blob/master/references/scrape.md) | 抓取降级链与反爬对策 |
-| [`references/social.md`](https://github.com/DuanZGit/D-reach/blob/master/references/social.md) | 社交通道的登录态与用法 |
-| [`references/video.md`](https://github.com/DuanZGit/D-reach/blob/master/references/video.md) | 视频字幕与理解 |
-| [`references/quota.md`](https://github.com/DuanZGit/D-reach/blob/master/references/quota.md) | 完整额度表与降级路径 |
-| [`CHANGELOG.md`](https://github.com/DuanZGit/D-reach/blob/master/CHANGELOG.md) | 每个版本改了什么 |
+| [`SKILL.md`](https://github.com/DuanZGit/D-reach/blob/master/SKILL.md) | Full routing table, research discipline, query rewriting |
+| [`install-readme.md`](https://github.com/DuanZGit/D-reach/blob/master/install-readme.md) | Install, system deps, keys, official MCP access |
+| [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md) | Capability boundaries per channel |
+| [`references/search.md`](https://github.com/DuanZGit/D-reach/blob/master/references/search.md) | REST examples and parameters |
+| [`references/scrape.md`](https://github.com/DuanZGit/D-reach/blob/master/references/scrape.md) | Fallback chain and anti-bot notes |
+| [`references/social.md`](https://github.com/DuanZGit/D-reach/blob/master/references/social.md) | Social channels and login state |
+| [`references/video.md`](https://github.com/DuanZGit/D-reach/blob/master/references/video.md) | Video transcripts and understanding |
+| [`references/quota.md`](https://github.com/DuanZGit/D-reach/blob/master/references/quota.md) | Full quota table and downgrade paths |
+| [`CHANGELOG.md`](https://github.com/DuanZGit/D-reach/blob/master/CHANGELOG.md) | What changed in each release |
 
-## 说明
+## Credits
 
-基于开源 [Agent-Reach](https://github.com/Panniantong/Agent-Reach) 的路由与工具扩展。
-小红书走国内版 `xhs` CLI 路线；OpenCLI 仅供其他可选适配器使用。
+Built on the routing and tooling of the open-source
+[Agent-Reach](https://github.com/Panniantong/Agent-Reach). Xiaohongshu goes through the
+domestic `xhs` CLI; OpenCLI is only used by optional adapters.
 
 ## License
 

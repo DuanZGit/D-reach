@@ -78,7 +78,7 @@ for (const [rel, files] of SCRIPT_DIRS) {
 }
 
 // 4. 技能文档与参考（插件里的提示词要引用 skill 路径，别人装包也要能读）
-for (const f of ["SKILL.md", "README.md", "README.en.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"]) {
+for (const f of ["SKILL.md", "README.md", "README.zh-CN.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"]) {
   const src = join(ROOT, f);
   if (existsSync(src)) cpSync(src, join(STAGE, f));
 }
@@ -89,7 +89,7 @@ if (existsSync(join(ROOT, "references"))) {
 // 4.5 --dry-run + --bump：仓库里的 package.json 不改，但预览包里应该看到下一版号。
 // 只改暂存区的副本（它本来就是一次性的），不碰仓库文件。
 if (dryRun && version !== current.version) {
-  for (const f of ["README.md", "README.en.md"]) {
+  for (const f of ["README.md", "README.zh-CN.md"]) {
     const p = join(STAGE, f);
     if (!existsSync(p)) continue;
     writeFileSync(
@@ -114,7 +114,7 @@ const pkg = {
   name: NAME,
   version,
   description:
-    "中英双语 27 通道检索 + 十档网页抓取 + 视频理解，pi 的搜索总入口（额度记账、SSRF 防护、15 分钟缓存）",
+    "Bilingual multi-channel search (27 channels) + 10-tier web fetching + video understanding — the search front door for pi, with quota accounting, SSRF guards, and a 15-minute cache",
   type: "module",
   keywords: ["pi-package", "pi-extension", "pi-web", "search", "web-search", "scrape", "bilingual"],
   license: "MIT",
@@ -122,7 +122,7 @@ const pkg = {
   homepage: "https://github.com/DuanZGit/D-reach",
   repository: { type: "git", url: "git+https://github.com/DuanZGit/D-reach.git" },
   bugs: { url: "https://github.com/DuanZGit/D-reach/issues" },
-  files: ["plugin", "scripts", "references", "SKILL.md", "README.md", "README.en.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"],
+  files: ["plugin", "scripts", "references", "SKILL.md", "README.md", "README.zh-CN.md", "CHANGELOG.md", "install-readme.md", "LICENSE", "fanout-defaults.example.json"],
   pi: { extensions: ["./plugin/index.ts"] },
   peerDependencies: { "@earendil-works/pi-coding-agent": "*", typebox: "*" },
   peerDependenciesMeta: {

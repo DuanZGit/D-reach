@@ -2,7 +2,7 @@
 // 让 README 的版本信息跟着代码走，不靠人记。
 //
 // 两件事：
-//   1. 把 README.md / README.en.md 里 <!-- AUTO:xxx --> ... <!-- /AUTO:xxx --> 之间的值重算一遍
+//   1. 把 README.md / README.zh-CN.md 里 <!-- AUTO:xxx --> ... <!-- /AUTO:xxx --> 之间的值重算一遍
 //      （版本号、通道数、工具数、最后更新日期）
 //   2. 从 git 历史重新生成 CHANGELOG.md（按 release 提交分组）
 //
@@ -50,7 +50,7 @@ const VALUES = {
 };
 
 // ---- 1. 替换 README 里的 AUTO 段 ----
-const FILES = ["README.md", "README.en.md"];
+const FILES = ["README.md", "README.zh-CN.md"];
 const results = [];
 for (const file of FILES) {
   if (!existsSync(join(ROOT, file))) continue;

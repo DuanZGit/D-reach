@@ -4,6 +4,11 @@
 
 当前版本：`1.0.5`
 
+## 未发布
+
+- opus55-migrate: pi-web-access 改为 d-reach 自带依赖，pi 不再把它当扩展加载 (c54d556)
+- opus55-migrate: 精简 d-reach 描述，执行纪律移入正文 (9e33cba)
+
 ## 1.0.5 — 2026-12-12
 
 - perf(search): MCP 免握手直发 tools/call、initialized 通知后台发；D_REACH_TIMING 分段计时埋点 (851ed0f)
