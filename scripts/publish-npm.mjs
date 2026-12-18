@@ -58,7 +58,7 @@ for (const f of ["index.ts", "pwa.ts", "runtime.ts"]) {
 // 3. 脚本：软链全部摊平成真实文件。两处都要放 ——
 //    插件里的 SKILL_DIR 优先用 <包>/plugin/scripts，技能侧用 <包>/scripts。
 const SCRIPT_DIRS = [
-  ["scripts", ["fanout.sh", "route_config.py", "quota.py", "quota_probe.py", "load_key.sh", "mcp_call.py"]],
+  ["scripts", ["fanout.sh", "route_config.py", "quota.py", "quota_probe.py", "load_key.sh", "mcp_call.py", "doctor.py"]],
   ["plugin/scripts", ["render.mjs", "pdf2text.py"]],
 ];
 for (const [rel, files] of SCRIPT_DIRS) {
