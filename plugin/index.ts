@@ -3384,11 +3384,53 @@ interface Slice {
   next: number | null;
 }
 
+/**
+ * 单次 d_reach_fetch 返回文本的 UTF-8 字节上限。
+ *
+ * context-mode 把 >4096B 的工具结果替换成「最佳匹配片段 + Cut 提示」，
+ * 头部元信息（来源 / id / 全文长度 / 本次区间）会被切掉，agent 不知道有 id
+ * 可续读，会误判抓取失败。压到 3600B 以内，整段结果原样进入上下文。
+ */
+const FETCH_OUTPUT_BYTE_BUDGET = 3600;
+
+function utf8ByteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
+}
+
 /** 按字符偏移取一段。返回剩余提示所需的 next 偏移。 */
 function sliceText(text: string, offset: number, maxChars: number): Slice {
   const total = text.length;
   const start = Math.min(Math.max(offset, 0), total);
   const end = Math.min(start + maxChars, total);
+  return {
+    text: text.slice(start, end),
+    offset: start,
+    total,
+    next: end < total ? end : null,
+  };
+}
+
+/** 按 UTF-8 字节预算取一段，且不超过 maxChars 字符。offset 语义仍是字符偏移。 */
+function sliceTextByBytes(
+  text: string,
+  offset: number,
+  maxChars: number,
+  maxBytes: number,
+): Slice {
+  const total = text.length;
+  const start = Math.min(Math.max(offset, 0), total);
+  let end = start;
+  let bytes = 0;
+  let chars = 0;
+  while (end < total && chars < maxChars) {
+    const cp = text.codePointAt(end)!;
+    const width = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    // 至少放一个字符再停，避免预算过小时原地打转
+    if (bytes + width > maxBytes && chars > 0) break;
+    bytes += width;
+    end += cp > 0xffff ? 2 : 1;
+    chars += 1;
+  }
   return {
     text: text.slice(start, end),
     offset: start,
@@ -3461,59 +3503,109 @@ function cacheHeader(meta: StoredMeta): string {
 }
 
 /** 把一段正文按「边界 + 头部信息 + 翻页提示」拼成最终返回文本。 */
+/**
+ * 渲染一次抓取返回，并把整段文本压进 FETCH_OUTPUT_BYTE_BUDGET。
+ *
+ * 头部元信息（来源 / id / 全文长度 / 本次区间）永远保留；
+ * 超预算时先按字节缩正文（走 JSONRPC 的 next 偏移续读），find 模式则从尾部丢命中段。
+ * 调用方已拼进最终文本的字节（如 skipped 前缀）用 reservedBytes 先扣掉。
+ */
 function renderBody(
   meta: StoredMeta,
-  slice: Slice,
+  fullText: string,
+  offset: number,
+  maxChars: number,
   opts: {
     cached?: boolean;
     segments?: Array<{ offset: number; snippet: string }>;
-    /** find 模式：只给命中片段，不把 12000 字正文整段塞回去。 */
+    /** find 模式：只给命中片段，不把整段正文塞回去。 */
     skipBody?: boolean;
+    reservedBytes?: number;
   } = {},
-): string {
-  const head = [
-    EXTERNAL_BEGIN(meta.url),
-    `来源：${meta.via} · 全文 ${meta.chars} 字符 · id=${meta.id}`,
-  ];
-  if (opts.skipBody) {
-    head.push(
-      `本次只返回命中片段（正文 ${meta.chars} 字未展开；要读正文用 id=${meta.id} offset=0）`,
-    );
-  } else {
-    head.push(`本次返回：offset ${slice.offset}–${slice.offset + slice.text.length}`);
-  }
-  if (opts.cached) head.push(cacheHeader(meta));
-  const tail: string[] = [];
-  if (slice.next !== null) {
-    const remain = meta.chars - slice.next;
-    tail.push(
-      `…（已截断，还剩 ${remain} 字，用 id=${meta.id} offset=${slice.next} 继续读）`,
-    );
-  }
-  const segs = opts.segments ?? [];
-  // 注意这里是数组而不是拼好的字符串：下面用 `...segBlock` 展开，字符串会被按字符拆开。
-  const segBlock: string[] = segs.length
-    ? [
-        "",
-        `—— 关键词命中 ${segs.length} 段（每段标了 offset，可直接用 offset 精读）——`,
-        "",
-        ...segs.flatMap((s) => [
-          `[offset ${s.offset}]`,
-          s.snippet,
-          `（精读这一段：id=${meta.id} offset=${s.offset}）`,
+): { text: string; slice: Slice } {
+  const budget = FETCH_OUTPUT_BYTE_BUDGET - (opts.reservedBytes ?? 0);
+  const skipBody = opts.skipBody === true;
+  const build = (slice: Slice, segs: Array<{ offset: number; snippet: string }>) => {
+    const head = [
+      EXTERNAL_BEGIN(meta.url),
+      `来源：${meta.via} · 全文 ${meta.chars} 字符 · id=${meta.id}`,
+    ];
+    if (skipBody) {
+      head.push(
+        `本次只返回命中片段（正文 ${meta.chars} 字未展开；要读正文用 id=${meta.id} offset=0）`,
+      );
+    } else {
+      head.push(`本次返回：offset ${slice.offset}–${slice.offset + slice.text.length}`);
+    }
+    if (opts.cached) head.push(cacheHeader(meta));
+    const tail: string[] = [];
+    if (slice.next !== null) {
+      const remain = meta.chars - slice.next;
+      tail.push(
+        `…（已截断，还剩 ${remain} 字，用 id=${meta.id} offset=${slice.next} 继续读）`,
+      );
+    }
+    // 注意这里是数组而不是拼好的字符串：下面用 `...segBlock` 展开，字符串会被按字符拆开。
+    const segBlock: string[] = segs.length
+      ? [
           "",
-        ]),
-      ]
-    : [];
-  return [
-    ...head,
-    "",
-    ...(opts.skipBody ? [] : [slice.text]),
-    ...(tail.length ? ["", ...tail] : []),
-    ...segBlock,
-    "",
-    EXTERNAL_END,
-  ].join("\n");
+          `—— 关键词命中 ${segs.length} 段（每段标了 offset，可直接用 offset 精读）——`,
+          "",
+          ...segs.flatMap((s) => [
+            `[offset ${s.offset}]`,
+            s.snippet,
+            `（精读这一段：id=${meta.id} offset=${s.offset}）`,
+            "",
+          ]),
+        ]
+      : [];
+    return [
+      ...head,
+      "",
+      ...(skipBody ? [] : [slice.text]),
+      ...(tail.length ? ["", ...tail] : []),
+      ...segBlock,
+      "",
+      EXTERNAL_END,
+    ].join("\n");
+  };
+
+  let slice = sliceText(fullText, offset, maxChars);
+  let segs = opts.segments ?? [];
+  let out = build(slice, segs);
+  // 正文按字节收缩：超多少缩多少，再用实际输出校验（分隔符长度不变，通常一轮收敛）
+  let guard = 0;
+  while (utf8ByteLength(out) > budget && !skipBody && slice.text.length > 0 && guard++ < 4) {
+    const excess = utf8ByteLength(out) - budget;
+    const bodyBytes = utf8ByteLength(slice.text);
+    const target = Math.max(0, bodyBytes - excess - 8);
+    const next = sliceTextByBytes(fullText, offset, maxChars, target);
+    if (next.text.length >= slice.text.length) break;
+    slice = next;
+    out = build(slice, segs);
+  }
+  // find 模式的命中段也受预算约束：从尾部丢，至少保留 1 段
+  while (utf8ByteLength(out) > budget && segs.length > 1 && guard++ < 40) {
+    segs = segs.slice(0, -1);
+    out = build(slice, segs);
+  }
+  // 单段就超预算时，按字节缩最后一段的 snippet（命中关键词优先保留在片段里）
+  while (utf8ByteLength(out) > budget && segs.length > 0 && guard++ < 60) {
+    const last = segs[segs.length - 1];
+    const excess = utf8ByteLength(out) - budget;
+    const snippetBytes = utf8ByteLength(last.snippet);
+    if (snippetBytes <= 32) break;
+    const trimmedBytes = Math.max(0, snippetBytes - excess - 16);
+    const trimmed = sliceTextByBytes(last.snippet, 0, last.snippet.length, trimmedBytes).text;
+    if (trimmed.length >= last.snippet.length) break;
+    // 居中裁：命中词在片段中间，从尾部硬裁会把关键词裁掉
+    const targetChars = Math.max(1, trimmed.length);
+    const start = Math.max(0, Math.floor((last.snippet.length - targetChars) / 2));
+    const centered = sliceTextByBytes(last.snippet, start, targetChars, trimmedBytes).text;
+    segs = [...segs.slice(0, -1), { ...last, snippet: `…${centered}…` }];
+    out = build(slice, segs);
+  }
+  return { text: out, slice };
 }
 
 // ---------------------------------------------------------------- 工具
@@ -3796,8 +3888,8 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
     "RSS/Atom 源（按条目展开标题+摘要）、纯文本。" +
     "自动处理 GBK/GB2312 等非 UTF-8 编码、iframe 内嵌正文、无 Content-Length 的流式响应。" +
     "【长文】每次抓到的完整正文都存到 ~/.agent-reach/fetch-store/<id>.md（保留 24 小时），" +
-    "返回里给出 id、总字符数和本次区间；正文被 max_chars 截断时按提示用 id + offset 继续读，" +
-    "不需要重新抓。用 find 可在已存全文里找关键词，返回最多 20 段命中片段（每段标 offset）。" +
+    "返回里给出 id、总字符数和本次区间；单次返回压在 3.6KB 以内（头尾元信息永远保留），" +
+    "正文被截断时按提示用 id + offset 继续读，不需要重新抓。用 find 可在已存全文里找关键词，返回最多 20 段命中片段（每段标 offset）。" +
     "【缓存】同一 URL（规范化后）15 分钟内重复抓取直接返回存盘内容并标注缓存时间，fresh=true 强制重抓。" +
     "【安全】默认拒绝本机/内网/保留地址（含跳转的每一跳）；allow_private=true 只放开本机通道" +
     "（微信/cookie/curl/Playwright），内网 URL 永远不会交给任何第三方远程通道。" +
@@ -3880,20 +3972,24 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
       snap: { meta: StoredMeta; text: string },
       cached: boolean,
     ) => {
-      const slice = sliceText(snap.text, offset, maxChars);
       const segments = params.find
         ? findSegments(snap.text, params.find)
         : undefined;
-      // 只给 find 不给 offset = 纯查找：命中就用片段回答，不再附 12000 字正文。
+      // 只给 find 不给 offset = 纯查找：命中就用片段回答，不再附整段正文。
       const skipBody =
         params.find !== undefined &&
         params.offset === undefined &&
         (segments?.length ?? 0) > 0;
+      const rendered = renderBody(snap.meta, snap.text, offset, maxChars, {
+        cached,
+        segments,
+        skipBody,
+      });
       return {
         content: [
           {
             type: "text" as const,
-            text: renderBody(snap.meta, slice, { cached, segments, skipBody }),
+            text: rendered.text,
           },
         ],
         details: {
@@ -3901,9 +3997,9 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
           id: snap.meta.id,
           via: snap.meta.via,
           chars: snap.meta.chars,
-          offset: slice.offset,
-          returned: skipBody ? 0 : slice.text.length,
-          nextOffset: slice.next,
+          offset: rendered.slice.offset,
+          returned: skipBody ? 0 : rendered.slice.text.length,
+          nextOffset: rendered.slice.next,
           cached,
           fetchedAt: snap.meta.fetched_iso,
           hits: segments?.length ?? 0,
@@ -4058,20 +4154,21 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
         fetched_at: Date.now(),
         fetched_iso: new Date().toISOString(),
       };
-    const slice = sliceText(r.got.text, offset, maxChars);
     const segments = params.find
       ? findSegments(r.got.text, params.find)
       : undefined;
     const skipped = r.skipped.length
       ? `\n先试过：${r.skipped.map((s) => `${s.stage}（${FAIL_LABEL[s.cls]}）`).join("；")}`
       : "";
+    const rendered = renderBody(meta, r.got.text, offset, maxChars, {
+      segments,
+      reservedBytes: skipped ? utf8ByteLength(`${skipped}\n`) : 0,
+    });
     return {
       content: [
         {
           type: "text" as const,
-          text:
-            (skipped ? `${skipped}\n` : "") +
-            renderBody(meta, slice, { segments }),
+          text: (skipped ? `${skipped}\n` : "") + rendered.text,
         },
       ],
       details: {
@@ -4080,9 +4177,9 @@ const fetchTool = defineTool<any, Record<string, unknown>>({
         via: r.got.via,
         chars: meta.chars,
         secs: Number(secs),
-        offset: slice.offset,
-        returned: slice.text.length,
-        nextOffset: slice.next,
+        offset: rendered.slice.offset,
+        returned: rendered.slice.text.length,
+        nextOffset: rendered.slice.next,
         cached: false,
         hits: segments?.length ?? 0,
         skipped: r.skipped,

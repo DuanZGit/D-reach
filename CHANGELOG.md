@@ -2,12 +2,21 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.0.7`
+当前版本：`1.0.8`
+
+## 1.0.8 — 2026-12-19
+
+- fix(release): 回灌安装副本改为全量镜像+校验，不再因非 git 目录静默跳过 (e74fa0e)
+- test: 属性测试固化历史 bug 的不变量；清理 perf 快照与 A/B 旧副本 (e00a783)
 
 ## 1.0.7 — 2026-12-19
 
 - feat(channels): 16 路免费社媒通道（自研公开端点：热榜直连 + 匿名索引） (96b91a2)
 - feat(doctor): 通道体检脚本（离线依赖/额度/健康 + --live 探活 + --matrix 能力矩阵） (87624dd)
+- release: 1.0.6 (sync-readme after bump, English-default docs) (df98be5)
+- docs: English-default README (README.md=EN, README.zh-CN.md=中文), English npm description (d0d78d2)
+- opus55-migrate: pi-web-access 改为 d-reach 自带依赖，pi 不再把它当扩展加载 (c54d556)
+- opus55-migrate: 精简 d-reach 描述，执行纪律移入正文 (9e33cba)
 
 ## 1.0.5 — 2026-12-12
 

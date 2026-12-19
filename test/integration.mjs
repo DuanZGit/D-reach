@@ -558,15 +558,42 @@ await test("13. find 模式只回命中片段，不塞整段正文", async () =>
   const slimText = textOf(slim);
   A.has(slimText, `NEEDLE_${MARKER}`, "命中片段必须回传");
   A.eq(slim.details?.returned, 0, "details.returned 应为 0（没展开正文）");
-  A.ok(slimText.length < 2500, `find 模式应瘦身，实际 ${slimText.length} 字`);
-  // 命中片段本身会带 ±600 字上下文，所以只断言「正文开头没被整段塞回来」
-  A.ok(slimText.length < 2500, `find 模式应瘦身，实际 ${slimText.length} 字`);
+  A.ok(
+    Buffer.byteLength(slimText, "utf8") <= 3600,
+    `find 模式返回必须压在 3600B 内，实际 ${Buffer.byteLength(slimText, "utf8")}B`,
+  );
   // 命中片段带 ±600 字上下文，但正文开头（第一段）不该被整段塞回来
   A.hasNot(slimText, "1. 这是一段用来撑长正文", "find 模式不应回传正文开头");
 
   const full = await callTool("d_reach_fetch", { id: meta.id });
-  A.ok(textOf(full).length > 4000, `不带 find 时仍要返回正文，实际 ${textOf(full).length} 字`);
-  return `find=${slimText.length} 字 / 全文=${textOf(full).length} 字`;
+  const fullText = textOf(full);
+  A.ok(
+    Buffer.byteLength(fullText, "utf8") <= 3600,
+    `单次返回必须压在 3600B 内（否则会被 context-mode 截掉头部），实际 ${Buffer.byteLength(fullText, "utf8")}B`,
+  );
+  A.has(fullText, `id=${meta.id}`, "头部元信息必须完整");
+  A.has(fullText, "1. 这是一段用来撑长正文", "第一页应包含正文开头");
+  A.ok(full.details?.nextOffset > 0, "全文超预算时应给 nextOffset 续读");
+  // 按 nextOffset 翻页，拼回来应覆盖中间的 NEEDLE 和全文结尾
+  let cursor = full.details.nextOffset;
+  let pages = 1;
+  let sawTail = false;
+  let sawNeedle = fullText.includes(`NEEDLE_${MARKER}`);
+  while (cursor !== null && cursor !== undefined && pages < 50) {
+    const next = await callTool("d_reach_fetch", { id: meta.id, offset: cursor });
+    const t = textOf(next);
+    A.ok(
+      Buffer.byteLength(t, "utf8") <= 3600,
+      `续读页也必须 <= 3600B，实际 ${Buffer.byteLength(t, "utf8")}B`,
+    );
+    if (t.includes("后段填充")) sawTail = true;
+    if (t.includes(`NEEDLE_${MARKER}`)) sawNeedle = true;
+    cursor = next.details?.nextOffset;
+    pages++;
+  }
+  A.ok(sawNeedle, "按 nextOffset 翻页应能读到中间的 NEEDLE");
+  A.ok(sawTail, "按 nextOffset 翻页应能读到全文结尾");
+  return `find=${slimText.length} 字 / 第一页=${fullText.length} 字 / 共 ${pages} 页`;
 });
 
 // ------------------------------------------------- Lightpanda 档（新档）
