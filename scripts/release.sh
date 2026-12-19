@@ -34,11 +34,7 @@ git commit -m "release: $PKG@$VER" || echo "（没有文件变化，跳过提交
 git push origin master
 
 echo "== 3/5 回灌安装副本 $INSTALLED"
-if [ -d "$INSTALLED/.git" ]; then
-  git -C "$INSTALLED" pull --ff-only -q && echo "  已更新到 $(git -C "$INSTALLED" rev-parse --short HEAD)"
-else
-  echo "  ⚠️ 安装副本不是 git 仓库，跳过（需手动同步）"
-fi
+bash "$DIR/sync-install.sh" "$INSTALLED"
 
 echo "== 4/5 核对 npm 上的版本"
 for i in 1 2 3 4 5 6; do
