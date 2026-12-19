@@ -4,7 +4,7 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/DuanZGit/D-reach/master/docs/covers/d-reach.png" alt="d-reach cover" width="880"></p>
 
-<p align="center"><strong>一次提问，<code><!-- AUTO:channels -->27<!-- /AUTO:channels --></code> 条通道同时出发</strong><br><sub>中英双语改写 · 跨源去重合并 · 额度记账 · SSRF 防护 · 15 分钟缓存</sub></p>
+<p align="center"><strong>一次提问，<code><!-- AUTO:channels -->43<!-- /AUTO:channels --></code> 条通道同时出发</strong><br><sub>中英双语改写 · 跨源去重合并 · 额度记账 · SSRF 防护 · 15 分钟缓存</sub></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@duanz/pi-d-reach"><img src="https://img.shields.io/npm/v/@duanz%2Fpi-d-reach.svg?style=flat-square" alt="npm"></a>
@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>当前 <code><!-- AUTO:version -->1.0.6<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> 个工具 · 更新于 <!-- AUTO:updated -->2026-12-14<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">更新日志</a></sub></p>
+<p align="center"><sub>当前 <code><!-- AUTO:version -->1.0.6<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> 个工具 · 更新于 <!-- AUTO:updated -->2026-12-19<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">更新日志</a></sub></p>
 
 ---
 
@@ -31,7 +31,7 @@
 - 免费额度是有限的，闷头并发一轮就把一个月的量烧掉
 - 网页正文抓回来一堆导航栏，模型读完也找不到答案
 
-d-reach 把 27 条通道排成一张路由表，按问题特征自动选路、并发跑完、跨源去重，
+d-reach 把 43 条通道排成一张路由表，按问题特征自动选路、并发跑完、跨源去重，
 再把额度、缓存、私网拦截这些脏活收在一层里。你是问问题，不是管管道。
 
 ## 30 秒上手
@@ -77,7 +77,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 | `auto`（默认） | 底座 4 路 + 模型补 0–3 条专项 | 绝大多数情况 |
 | `quick` | 固定 3 路：`qianfan + fcdev + tf` | 已知要中英通用，只想快 |
 | `base` | 正向清单里的 base 路由（共 22 条） | 调研、要多来源互证 |
-| `deep` | base 加 deep 清单（共 27 条） | 深挖、要一手源和论文 |
+| `deep` | base 加 deep 清单（共 43 条） | 深挖、要一手源和论文 |
 
 `auto` 的做法：固定底座 `tf + parallel + anysearch + tavily` 中英各查一遍，再让模型从通道菜单里
 补 0–3 条专项（找仓库 → `gh`；论文 → `oalex/crossref/fcres`；口碑 → `xhs/bili/zhihu`；
@@ -89,7 +89,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 
 ## 通道
 
-<!-- AUTO:channels -->27<!-- /AUTO:channels --> 条，按用途分四类。每个通道擅长什么、不擅长什么，见
+<!-- AUTO:channels -->43<!-- /AUTO:channels --> 条，按用途分四类。每个通道擅长什么、不擅长什么，见
 [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md)。
 
 | 类别 | 通道 |
@@ -100,7 +100,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 | 社区与垂直 | 小红书、B站、知乎（站内/全网/热榜/直答）、Wikipedia |
 
 抓取侧的十一档降级（Lightpanda、Jina Reader、BrightData、Playwright、markdown.new、archive.today 等）
-是 `d_reach_fetch` 内部的通路，不占这 27 条搜索路由。
+是 `d_reach_fetch` 内部的通路，不占这 43 条搜索路由。
 
 ## 额度
 

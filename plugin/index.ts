@@ -107,6 +107,13 @@ type Profile = keyof typeof PROFILES;
 // 社区，是最大的误判来源。
 const SCENES: { key: string; re: RegExp; on: string; why: string }[] = [
   {
+    // 点名某个平台时直接走那个平台的通道（都是 deep 档，--on 显式点名才跑）。
+    key: "platform",
+    re: /(微博|weibo|抖音|douyin|快手|kuaishou|公众号|wechat official|视频号|wechat channels|youtube|油管|reddit|红迪|twitter|推特|tiktok|linkedin|领英|instagram|facebook|脸书|threads)/i,
+    on: "weibo,douyin,kuaishou,wechat,wchannels,youtube,reddit,x,tiktok,linkedin,instagram,facebook,threads",
+    why: "指定平台：对应平台的公开页/搜索（自研免费层）",
+  },
+  {
     // 「找 GitHub 项目」曾经被扔进 se+fcdev+hn 全灭：StackExchange 是问答站、
     // HN 是新闻、fcdev 是文档索引，三路都不擅长搜仓库，而且没有一路能碰到 GitHub。
     // 这条放最前，避免被 docs/local 的宽泛词抢走。
@@ -204,6 +211,22 @@ const CHANNEL_MENU: [string, string][] = [
   ["bili", "B站 — 视频实测、教程、评测"],
   ["youcom", "通用快搜（按需；配 YOU_API_KEY 走官方付费 REST / 无 key 兜底 MCP）"],
   ["anysearch", "垂直专库（法律/医疗/金融）"],
+  ["weibo", "微博 — 公开搜索/主页（deep 档，自研免费层）"],
+  ["douyin", "抖音 — 热榜/公开页（deep 档，自研免费层）"],
+  ["kuaishou", "快手 — 精选/发现流（deep 档，自研免费层）"],
+  ["wechat", "微信公众号 — 公开文章索引（deep 档，自研免费层）"],
+  ["wchannels", "微信视频号 — 分享页/嵌卡（deep 档，自研免费层）"],
+  ["youtube", "YouTube — 搜索/频道（deep 档，自研免费层）"],
+  ["reddit", "Reddit — Arctic Shift/Redlib（deep 档，自研免费层）"],
+  ["x", "X / Twitter — Nitter RSS/FxTwitter（deep 档，自研免费层）"],
+  ["tiktok", "TikTok — TikWM/公开页（deep 档，自研免费层）"],
+  ["linkedin", "LinkedIn — 公开职位/动态（deep 档，自研免费层）"],
+  ["instagram", "Instagram — 公开主页/贴文（deep 档，自研免费层）"],
+  ["facebook", "Facebook — 公开主页/贴文（deep 档，自研免费层）"],
+  ["threads", "Threads — 联邦/公开页（deep 档，自研免费层）"],
+  ["weibohot", "微博热搜 — 全站热点（与查询词无关，deep 档）"],
+  ["douyinhot", "抖音热榜 — 全站热点（与查询词无关，deep 档）"],
+  ["kuaishouhot", "快手热榜 — 全站热点（与查询词无关，deep 档）"],
 ];
 
 const VALID_CHANNELS = CHANNEL_MENU.map(([k]) => k);
@@ -328,7 +351,8 @@ const ROUTE_PROMPT =
   "- 中文政策/本地生活/中文长尾 → qianfan,zhihuall\n" +
   "- 最新动态/新闻 → langsearch\n" +
   "- 电商/本地商家/Google 才有的 → serper\n" +
-  "- 通用网页补充快搜（按需） → youcom\n\n" +
+  "- 通用网页补充快搜（按需） → youcom\n" +
+  "- 指定社媒平台（微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads） → 对应平台名，如 weibo,douyin,youtube\n\n" +
   "只输出三行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
   "中文：家用 NAS 选购 推荐 2026\n" +
   "英文：best home NAS 2026 buying guide\n" +
@@ -487,12 +511,32 @@ async function rewriteQuery(
 function pickByIntent(query: string): { extra: string[]; why: string } {
   for (const s of SCENES) {
     if (s.re.test(query)) {
-      const extra = s.on.split(",").filter((k) => !AUTO_BASE.includes(k)).slice(0, 3);
+      let extra = s.on.split(",").filter((k) => !AUTO_BASE.includes(k)).slice(0, 3);
+      if (s.key === "platform") {
+        // 场景里列了 13 个平台，按 query 实际点名的那个挑，不能一律取前 3 个
+        extra = PLATFORM_HINTS.filter(([re]) => re.test(query)).map(([, k]) => k).slice(0, 3);
+      }
       return { extra, why: s.why.split("：")[0] };
     }
   }
   return { extra: [], why: "" };
 }
+
+const PLATFORM_HINTS: [RegExp, string][] = [
+  [/(微博|weibo)/i, "weibo"],
+  [/(抖音|douyin)/i, "douyin"],
+  [/(快手|kuaishou)/i, "kuaishou"],
+  [/(公众号|微信文章)/i, "wechat"],
+  [/(视频号)/i, "wchannels"],
+  [/(youtube|油管)/i, "youtube"],
+  [/(reddit|红迪)/i, "reddit"],
+  [/(twitter|推特|x\.com)/i, "x"],
+  [/(tiktok)/i, "tiktok"],
+  [/(linkedin|领英)/i, "linkedin"],
+  [/(instagram)/i, "instagram"],
+  [/(facebook|脸书)/i, "facebook"],
+  [/(threads)/i, "threads"],
+];
 
 interface Hit {
   title: string;
@@ -3483,12 +3527,12 @@ const searchTool = defineTool({
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
     "profile=auto（默认）= 固定底座 tf+parallel+anysearch+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
-    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu,zhihuall,zhihuhot,zhida 口碑 / wiki / qianfan / langsearch / serper / youcom 按需快搜）。" +
+    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu,zhihuall,zhihuhot,zhida 口碑 / 微博/抖音/快手/YouTube/Reddit/X/TikTok 等平台通道 / wiki / qianfan / langsearch / serper / youcom 按需快搜）。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
-    "quick 选 3 路候选；base 有 22 条注册路由；deep 有 27 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
+    "quick 选 3 路候选；base 有 22 条注册路由；deep 有 43 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
     "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
     "时间与站点过滤：recency=day/week/month/year 限定时间范围；domains 是站点名单，如 ['github.com','-pinterest.com']，无前缀=只要这些站，- 前缀=排除。",
   parameters: Type.Object({
@@ -3503,7 +3547,7 @@ const searchTool = defineTool({
         ],
         {
           description:
-            "auto=免费底座 4 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=27 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
+            "auto=免费底座 4 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=43 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
         },
       ),
     ),
@@ -3674,7 +3718,9 @@ const searchTool = defineTool({
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +
         "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(按需/有key付费REST/无key兜底MCP) / " +
-        "anysearch 垂直专库 / gh GitHub 仓库 / xhs 国内版小红书 / bili B站";
+        "anysearch 垂直专库 / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
+        "weibo,douyin,kuaishou 微博抖音快手 / wechat,wchannels 公众号视频号 / " +
+        "youtube,reddit,x,tiktok,linkedin,instagram,facebook,threads 海外平台 / weibohot,douyinhot,kuaishouhot 热榜";
       const head =
         `d-reach ${PROFILES[profile].label} · ${secs.toFixed(1)}s` +
         (why ? ` · ${why}` : on ? ` · ${on}` : "") +
@@ -4151,7 +4197,7 @@ export default function dReachExtension(pi: ExtensionAPI) {
     handler: (args, ctx) => runSlashSearch(args, ctx, "auto"),
   });
   pi.registerCommand("reach-deep", {
-    description: "d-reach 检索（deep 27 路含限额通道）",
+    description: "d-reach 检索（deep 43 路含限额通道）",
     handler: (args, ctx) => runSlashSearch(args, ctx, "deep"),
   });
 }

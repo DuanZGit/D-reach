@@ -22,7 +22,8 @@
 #       tf（TinyFish）需 TINYFISH_API_KEY 但 search $0.00/次 → 只 gate key 不记账。
 #
 # 通道命名（--on 用）:
-#   se hn jj zhihu zhihuall oalex crossref segfault fcdev qianfan tf xhs bili | deep: langsearch exa fcres zhihuhot zhida
+#   se hn jj zhihu zhihuall oalex crossref segfault fcdev qianfan tf xhs bili weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads
+#   | deep: langsearch exa fcres zhihuhot zhida weibohot douyinhot kuaishouhot
 #
 # 已退役通道（别往回加）：
 #   · 博客园 zzk.cnblogs.com —— 302→zzkx 后返回 5.7KB 壳页、0 结果
@@ -71,7 +72,7 @@ done
 [ -n "$BAIDU" ] || BAIDU="$SKILLS/baiduaisearchwithquota/scripts"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch fcs wiki xhs bili"
-DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres"
+DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot"
 KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 
 # ---------- 参数 ----------
@@ -302,7 +303,7 @@ want() {
   if [ "$ON_SET" = "1" ]; then
     case ",$ON," in *",$channel,"*) ;; *) return 1 ;; esac
   fi
-  case " $DEEP_CHANNELS " in *" $channel "*) [ "$DEEP" = "1" ] || return 1 ;; esac
+  case " $DEEP_CHANNELS " in *" $channel "*) { [ "$DEEP" = "1" ] || [ "$ON_SET" = "1" ]; } || return 1 ;; esac
   case ",$DEFAULT_DISABLED," in *",$channel,"*) return 1 ;; esac
   return 0
 }
@@ -437,6 +438,81 @@ f_bili() {   # B 站视频搜索（需登录态；冷却 90 秒）
          || rm -f "$TMP/bili.json" ;;
   esac
 }
+
+# ---------- 自研免费社媒通道（scripts/socialfree.py，公开端点，无账号无 key） ----------
+# 13 个平台搜索 + 3 个热榜：能直连的走平台公开接口（weibo 搜索、youtube、reddit），
+# 其余用 anysearch 匿名索引做 site: 查询；纯免费，不含任何付费路径。
+SOCIALFREE="$DIR/socialfree.py"
+socialfree_classify() {   # $1=key；把解析出的失败码映射成 fanout 的挂起码，其余留给解析器
+  local key="$1" code
+  [ -s "$TMP/$key.json" ] || {
+    echo "err" > "$TMP/skip.$key"
+    echo "socialfree 没有输出（超时或退出码非 0）。" > "$TMP/$key.txt"
+    rm -f "$TMP/$key.json"
+    return 0
+  }
+  code=$(python3 - "$TMP/$key.json" <<'PYSF' 2>/dev/null
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    print("parse"); raise SystemExit
+if d.get("status") == "ok":
+    print("ok"); raise SystemExit
+codes = {str(e.get("code")) for e in (d.get("errors") or []) if isinstance(e, dict) and e.get("code")}
+if codes & {"public_login_required", "public_access_required"}:
+    print("login")
+elif codes & {"public_search_limited", "public_read_limited", "public_quota_exhausted", "cooldown"}:
+    print("ratelimit")
+else:
+    print("fail")
+PYSF
+)
+  case "$code" in
+    login|ratelimit) echo "$code" > "$TMP/skip.$key"; rm -f "$TMP/$key.json" ;;
+    parse) echo "err" > "$TMP/skip.$key"; echo "socialfree 输出无法解析。" > "$TMP/$key.txt"; rm -f "$TMP/$key.json" ;;
+    *) : ;;
+  esac
+}
+
+socialfree_search() {   # $1=key $2=平台名 $3=检索词
+  local key="$1" plat="$2" q="$3"
+  if [ ! -f "$SOCIALFREE" ]; then
+    echo "not-configured" > "$TMP/skip.$key"
+    echo "scripts/socialfree.py 缺失，本路已跳过。" > "$TMP/$key.txt"
+    return 0
+  fi
+  timeout --foreground 30 python3 "$SOCIALFREE" search "$plat" "$q" --limit 6 > "$TMP/$key.json" 2> "$TMP/$key.err"
+  socialfree_classify "$key"
+}
+
+socialfree_hot() {   # $1=key $2=平台名（热榜与查询词无关）
+  local key="$1" plat="$2"
+  if [ ! -f "$SOCIALFREE" ]; then
+    echo "not-configured" > "$TMP/skip.$key"
+    echo "scripts/socialfree.py 缺失，本路已跳过。" > "$TMP/$key.txt"
+    return 0
+  fi
+  timeout --foreground 30 python3 "$SOCIALFREE" hot "$plat" --limit 8 > "$TMP/$key.json" 2> "$TMP/$key.err"
+  socialfree_classify "$key"
+}
+
+f_weibo() { socialfree_search weibo weibo "$ZHQ"; }
+f_douyin() { socialfree_search douyin douyin "$ZHQ"; }
+f_kuaishou() { socialfree_search kuaishou kuaishou "$ZHQ"; }
+f_wechat() { socialfree_search wechat wechat "$ZHQ"; }
+f_wchannels() { socialfree_search wchannels wechat_channels "$ZHQ"; }
+f_youtube() { socialfree_search youtube youtube "$ENQ"; }
+f_reddit() { socialfree_search reddit reddit "$ENQ"; }
+f_x() { socialfree_search x x "$ENQ"; }
+f_tiktok() { socialfree_search tiktok tiktok "$ENQ"; }
+f_linkedin() { socialfree_search linkedin linkedin "$ENQ"; }
+f_instagram() { socialfree_search instagram instagram "$ENQ"; }
+f_facebook() { socialfree_search facebook facebook "$ENQ"; }
+f_threads() { socialfree_search threads threads "$ENQ"; }
+f_weibohot() { socialfree_hot weibohot weibo; }
+f_douyinhot() { socialfree_hot douyinhot douyin; }
+f_kuaishouhot() { socialfree_hot kuaishouhot kuaishou; }
 
 f_se() {     # StackExchange 排障
   # 中文 query（调用方没给 --en）打 SO 恒 0 命中：q 是全词 AND，中文词组在 SO 上
@@ -898,7 +974,7 @@ if [ -n "$_T_START" ]; then _timing startup $(( $(date +%s%3N) - _T_START )); fi
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
-  for fn in f_langsearch f_exa f_fcres; do launch "$fn"; done
+  for fn in f_langsearch f_exa f_fcres f_weibo f_douyin f_kuaishou f_wechat f_wchannels f_youtube f_reddit f_x f_tiktok f_linkedin f_instagram f_facebook f_threads f_weibohot f_douyinhot f_kuaishouhot; do launch "$fn"; done
 fi
 wait_stragglers() {
   # 慢尾巴软超时：等第一路返回后，其余还在跑的路再给 D_REACH_STRAGGLER_GRACE 秒（默认 15）。
@@ -1212,6 +1288,41 @@ def r_bili():
                     "https://www.bilibili.com/video/" + v.get("bvid", ""),
                     "%s · %s 播放 · %s" % (v.get("author", ""), v.get("play", ""), v.get("duration", "")))
                    for v in vs[:6] if v.get("bvid")])
+
+def r_socialfree(key):
+    """scripts/socialfree.py 输出的 items 列表。"""
+    d = load_json(key + ".json")
+    if not isinstance(d, dict):
+        return None
+    items = d.get("items")
+    if not isinstance(items, list):
+        return None
+    if d.get("status") == "failed" and not items:
+        errs = [str(e.get("code")) for e in (d.get("errors") or [])
+                if isinstance(e, dict) and e.get("code")]
+        if not errs:
+            return rowify([])                     # 本轮未匹配 ≠ 通道故障
+        return ("ERR", "免费社媒通道未取到结果：" + "、".join(dict.fromkeys(errs))[:160])
+    rows = []
+    for it in items[:6]:
+        if not isinstance(it, dict):
+            continue
+        title = (it.get("title") or "").strip() or trunc((it.get("text") or "").strip(), 60)
+        url = it.get("canonical_url") or ""
+        if not title or not url:
+            continue
+        m = it.get("metrics") or {}
+        meta = []
+        for label, mk in (("热度", "heat"), ("播放", "views"), ("赞", "likes"),
+                          ("分", "score"), ("评论", "comments")):
+            v = m.get(mk)
+            if v not in (None, "", 0):
+                meta.append(f"{label} {v}")
+        rows.append((trunc(title, 80), url, " · ".join(meta)))
+    return rowify(rows)
+
+def make_r(key):
+    return lambda: r_socialfree(key)
 
 def r_fcdev():
     d = load_json("fcdev.json")
@@ -1549,6 +1660,22 @@ SECTIONS = [
     ("wiki",    "Wikipedia（概念/人物/地名）", "完全免费无限量", r_wiki, False),
     ("xhs",      "国内版小红书（真实体验/种草/避坑）", "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", r_xhs, False),
     ("bili",     "B 站视频（实测/教程/评测）", "可选 bilibili CLI；缺少时按未配置跳过；需登录态；冷却 90 秒", r_bili, False),
+    ("weibo",    "微博（公开搜索/热榜）", "自研免费层；搜索走匿名索引，热榜直连微博 hot_band；deep 档", make_r("weibo"), True),
+    ("douyin",   "抖音（热榜/公开页）", "自研免费层；搜索走匿名索引；deep 档", make_r("douyin"), True),
+    ("kuaishou", "快手（热榜/公开页）", "自研免费层；搜索走匿名索引；deep 档", make_r("kuaishou"), True),
+    ("wechat",   "微信公众号（公开文章索引）", "自研免费层；匿名索引 site:mp.weixin.qq.com；deep 档", make_r("wechat"), True),
+    ("wchannels", "微信视频号（公开页索引）", "自研免费层；匿名索引 site:weixin.qq.com/sph；deep 档", make_r("wchannels"), True),
+    ("youtube",  "YouTube（网页搜索）", "自研免费层；直连 youtube.com 搜索结果页，失败回退匿名索引；deep 档", make_r("youtube"), True),
+    ("reddit",   "Reddit（pullpush 公开检索）", "自研免费层；直连 api.pullpush.io，失败回退匿名索引；deep 档", make_r("reddit"), True),
+    ("x",       "X / Twitter（公开索引）", "自研免费层；匿名索引 site:x.com；deep 档", make_r("x"), True),
+    ("tiktok",   "TikTok（公开索引）", "自研免费层；匿名索引 site:tiktok.com；deep 档", make_r("tiktok"), True),
+    ("linkedin", "LinkedIn（公开索引）", "自研免费层；匿名索引 site:linkedin.com；deep 档", make_r("linkedin"), True),
+    ("instagram", "Instagram（公开索引）", "自研免费层；匿名索引 site:instagram.com；deep 档", make_r("instagram"), True),
+    ("facebook", "Facebook（公开索引）", "自研免费层；匿名索引 site:facebook.com；deep 档", make_r("facebook"), True),
+    ("threads",  "Threads（公开索引）", "自研免费层；匿名索引 site:threads.com；deep 档", make_r("threads"), True),
+    ("weibohot", "微博热搜（直连 hot_band，与查询词无关）", "自研免费层；deep 档才跑", make_r("weibohot"), True),
+    ("douyinhot", "抖音热榜（直连 iesdouyin，与查询词无关）", "自研免费层；deep 档才跑", make_r("douyinhot"), True),
+    ("kuaishouhot", "快手热榜（直连 graphql visionHotRank，与查询词无关）", "自研免费层；deep 档才跑", make_r("kuaishouhot"), True),
     ("langsearch", "LangSearch count=20（时效/限域）", "每日 token 额度；本技能自设 50/日保守线，已 quota.py use", r_langsearch, True),
     ("exa",      "Exa（语义/英文）", "已 quota.py use", r_exa, True),
     ("fcres",    "Firecrawl Research Index（学术论文全文）", "需 key、不记账（官方论文端点免费）", r_fcres, True),
@@ -1591,8 +1718,8 @@ _cjk = lambda q: bool(re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]", q or ""))
 if DUAL:
     print(f"> 双语检索：中文「{ZHQ}」｜英文「{ENQ}」；通用网页通道中英各查一遍，社区站只用本站语言\n")
 # 每路实际吃的是哪种语言：英文站吃 ENQ，中文站吃 ZHQ，其余单查时看原 query
-NATIVE_EN = {"se", "hn", "gh", "oalex", "crossref", "fcdev", "fcres"}
-NATIVE_ZH = {"qianfan", "jj", "segfault", "zhihu", "zhihuall", "zhihuhot", "zhida", "xhs", "bili", "wiki"}
+NATIVE_EN = {"se", "hn", "gh", "oalex", "crossref", "fcdev", "fcres", "youtube", "reddit", "x", "tiktok", "linkedin", "instagram", "facebook", "threads"}
+NATIVE_ZH = {"qianfan", "jj", "segfault", "zhihu", "zhihuall", "zhihuhot", "zhida", "xhs", "bili", "wiki", "weibo", "douyin", "kuaishou", "wechat", "wchannels", "weibohot", "douyinhot", "kuaishouhot"}
 def native_lang(key):
     if key in NATIVE_EN:
         return "中" if _cjk(ENQ) else "英"
@@ -1862,6 +1989,11 @@ for key, name, note, fn, deep_only, LANG, CUR_DUAL in _iter_sections():
         detail = load_text(key + ".txt") or "本机未配置此渠道。"
         print(f"### 🔇 {name} —— 未配置，已跳过且不计失败：{detail.strip()[:180]}\n")
         skipped.append(KL); mark(key, "not-configured")
+        continue
+    if skip in NEEDS:
+        print(f"### 🔇 {name} —— {NEEDS_TITLE[skip]}，先不打了"
+              f"（{NEEDS[skip]}；`--force` 可强跑）\n")
+        failed.append(KL); mark(key, "fail", skip)
         continue
     if skip == "err":
         detail = load_text(key + ".txt") or ""

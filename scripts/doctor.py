@@ -133,6 +133,70 @@ CHANNELS = {
         cost="限额", caps=("中文", "社交/视频"),
         hosts=("本机 bilibili CLI",), live=False,
         note="需登录态；冷却 90 秒"),
+    "weibo": dict(
+        cost="免费", caps=("中文", "社交/视频"),
+        hosts=("api.anysearch.com", "weibo.com"), live=False,
+        note="自研免费层；热榜直连，搜索走匿名索引"),
+    "douyin": dict(
+        cost="免费", caps=("中文", "社交/视频"),
+        hosts=("api.anysearch.com", "douyin.com"), live=False,
+        note="自研免费层；搜索命中有限"),
+    "kuaishou": dict(
+        cost="免费", caps=("中文", "社交/视频"),
+        hosts=("api.anysearch.com", "kuaishou.com"), live=False,
+        note="自研免费层；仅公开样本"),
+    "wechat": dict(
+        cost="免费", caps=("中文", "综合"),
+        hosts=("api.anysearch.com", "mp.weixin.qq.com"), live=False,
+        note="自研免费层；索引可能只有标题"),
+    "wchannels": dict(
+        cost="免费", caps=("中文", "社交/视频"),
+        hosts=("api.anysearch.com", "channels.weixin.qq.com"), live=False,
+        note="自研免费层；分享页可能只有卡片"),
+    "youtube": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("www.youtube.com", "api.anysearch.com"), live=False,
+        note="自研免费层；直连网页搜索，回退匿名索引"),
+    "reddit": dict(
+        cost="免费", caps=("英文", "社区"),
+        hosts=("api.pullpush.io", "api.anysearch.com"), live=False,
+        note="自研免费层；pullpush 公开检索，回退匿名索引"),
+    "x": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("api.anysearch.com", "x.com"), live=False,
+        note="自研免费层；匿名索引 site:x.com"),
+    "tiktok": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("api.anysearch.com", "tiktok.com"), live=False,
+        note="自研免费层；匿名索引 site:tiktok.com"),
+    "linkedin": dict(
+        cost="免费", caps=("英文", "社区"),
+        hosts=("api.anysearch.com", "linkedin.com"), live=False,
+        note="自研免费层；易限流"),
+    "instagram": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("api.anysearch.com", "instagram.com"), live=False,
+        note="自研免费层；公开访问受限时无结果"),
+    "facebook": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("api.anysearch.com", "facebook.com"), live=False,
+        note="自研免费层；公开页多只有摘要"),
+    "threads": dict(
+        cost="免费", caps=("英文", "社交/视频"),
+        hosts=("api.anysearch.com", "threads.com"), live=False,
+        note="自研免费层；匿名索引 site:threads.com"),
+    "weibohot": dict(
+        cost="免费", caps=("中文", "热榜/时效"),
+        hosts=("weibo.com",), live=False,
+        note="全站热搜，与查询词无关"),
+    "douyinhot": dict(
+        cost="免费", caps=("中文", "热榜/时效"),
+        hosts=("douyin.com",), live=False,
+        note="全站热榜，与查询词无关"),
+    "kuaishouhot": dict(
+        cost="免费", caps=("中文", "热榜/时效"),
+        hosts=("kuaishou.com",), live=False,
+        note="全站热榜，与查询词无关"),
     "langsearch": dict(
         required_keys=("LANGSEARCH_API_KEY",), quota="langsearch",
         cost="限额", caps=("综合", "热榜/时效"),
@@ -202,6 +266,13 @@ def key_present(name):
         return False
 
 
+def cli_present(name):
+    """PATH 之外也看 ~/.local/bin（pipx 安装的 CLI 常在非登录 shell 的 PATH 外）。"""
+    if shutil.which(name):
+        return True
+    return (Path.home() / ".local/bin" / name).is_file()
+
+
 def skill_dir_present(names):
     roots = [ROOT.parent, Path.home() / ".agents/skills",
              Path.home() / ".pi/agent/skills", Path("/var/minis/skills")]
@@ -251,7 +322,7 @@ def check_channel(key, name, tier, enabled, meta, health, qdata):
         deps["keys"].append({"name": k, "required": False, "present": ok})
 
     for c in meta.get("cli", ()):
-        ok = shutil.which(c) is not None
+        ok = cli_present(c)
         deps["cli"].append({"name": c, "present": ok})
         if not ok:
             issues.append(f"缺 CLI `{c}`")

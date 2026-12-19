@@ -35,8 +35,9 @@ upstream:
 >
 > **L2 起必用 `bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]` 并发执行默认启用清单，再进追深 / 反证轮。**
 > 只打一路（哪怕第一路出了结果）就下结论 = 违规。默认清单保存在 `~/.agent-reach/fanout-defaults.json`；省略的通道不运行。
-> 未配置清单时最多运行 22 条 base 路由；`--deep` 可将注册路由扩展到 27 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
+> 未配置清单时最多运行 22 条 base 路由；`--deep` 可将注册路由扩展到 43 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
 > 国内版 XHS 使用可选的 `xhs` CLI；缺少 CLI 时标记未配置并跳过。站点登录态问题由 CLI 返回，不会自动登录。B站使用现有登录态。
+> 微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads 共 16 路走自研 `scripts/socialfree.py`（公开端点，无账号无 key；热榜直连公开接口，搜索类能直连就直连、其余走 anysearch 匿名索引的 site: 查询），不需要额外安装 CLI。
 > 缺少千帆配套技能时也标记未配置并跳过，不增加故障连败。
 > —— **不铺开不是省钱，是把信息漏掉**。
 > 例外只有 L1 点查（2 路互证，`--on hn,<最相关一路>`）。
@@ -57,11 +58,11 @@ upstream:
 > **query 去污染（做方案调研/选型时）**：第一轮 query 只写约束（硬件、平台、任务、时间、预算），禁止出现产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名）。产品名一进 query，通道只会返回那个产品的文章，等于自己把答案锁死。先扫出 ≥3 个候选并列进表，再深挖单个选手。实测（2026-11-30）：同一问题去掉产品名后，扫出了带产品名时两轮都零命中的 Windows 平台方案与笔记本硬件档位。
 1. **定档**：按「调研强度」判断本次是 L1 / L2 / L3，记住该档的**最小来源数与轮次**
 2. **铺开通道 = 一条命令**：`bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]`
-   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 22 条 base 路由。`--deep` 再加 deep 清单（最多 27 条总路由）。**别一条一条串行试** ——
+   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 22 条 base 路由。`--deep` 再加 deep 清单（最多 43 条总路由）。**别一条一条串行试** ——
    实测同一 query 3 路串行 2.95s vs 并行 1.30s：铺开耗时 ≈ 最慢那一路，与路数基本无关。
    L1 点查可只跑两路互证：`fanout.sh "<query>" --on hn,<最相关一路>`
    `--on` 临时设置本轮白名单，不修改默认清单。
-   社交媒体、真实体验、测评和避坑查询优先使用 `xhs,bili,zhihu`。
+   社交媒体、真实体验、测评和避坑查询优先使用 `xhs,bili,zhihu`；点名某个平台（微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads）用对应通道 `--on weibo` / `--on douyin` / `--on youtube` 等，或用 `--deep` 带出全部 16 路。
 3. **记账**：限额通道（⏱）调用前 `python3 scripts/quota.py use <svc>`
    - exit 0 → 正常用
    - **exit 2 → 已过 30% 裕度线（仍记账）**：这一路后续只用在免费通道拿不到的内容上
@@ -126,7 +127,7 @@ Exa 立刻命中官方 wiki 和真实 issue）——长尾限定词交给 LangSe
 
 **免费优先**：`fanout-defaults.json` 显式列出默认启用的 base 路由；没有配置文件时最多运行 22 条 base 路由。
 XHS、知乎、千帆等路线是否运行由清单决定；缺少 xhs CLI 或千帆依赖时显示未配置并跳过。
-`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 27 条。
+`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 43 条。
 **L3 无条件铺**（实测月余量 >96%，不用省着），L2 视首轮缺口补铺。
 
 ## 收尾自查（交付前逐条过）
@@ -216,21 +217,23 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 （调用方传了 `zh`/`en` 就直接用，省一次模型调用；改写失败则缺的那版退回原句）。两版不同时：
 - 通用网页通道（`tf parallel youcom anysearch tavily serper brave fcs exa langsearch`）中英各打一次，限额通道额度按两次扣；
   例外：`youcom` 配了付费 key（按次计费）时只打一版、不做中英双查。
-- 社区/垂直站只喂本站语言：千帆、知乎、掘金、SegmentFault、小红书、B站、维基用中文；StackExchange、HN、GitHub、
-  OpenAlex、Crossref、Firecrawl 开发者/论文索引用英文。不再因为「原句是中文」就跳过英文站；
+- 社区/垂直站只喂本站语言：千帆、知乎、掘金、SegmentFault、小红书、B站、微博、抖音、快手、公众号、视频号、维基用中文；StackExchange、HN、GitHub、
+  OpenAlex、Crossref、Firecrawl 开发者/论文索引、YouTube、Reddit、X、TikTok、LinkedIn、Instagram、Facebook、Threads 用英文。不再因为「原句是中文」就跳过英文站；
 - 通道健康按「任一语言成功就算成功、两种都失败才算失败」记一笔，不会因为双查把连败计数翻倍；
   单边失败会额外记一次 `degraded` 连败，连续 3 轮单边失败就进退避阶梯（不让一侧持续坏掉被另一侧的成功掩盖）。
 
 > 判档不在 fanout.sh 里做。`auto` 的做法照搬 Google AI Mode / ChatGPT / Perplexity：模型只写检索词，
 > 搜索后端固定 —— 纯免费底座 `tf + parallel + anysearch + tavily` 每轮都跑（中英各一遍），
 > 模型在同一次调用里再补 0-3 个专项/按需通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
-> qianfan,zhihuall / langsearch / serper / youcom）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
+> qianfan,zhihuall / langsearch / serper / youcom / 点名平台时的 weibo,douyin,youtube 等 16 路社媒）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
 > XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。
 
 **通道健康状态**：每轮结果写进 `~/.agent-reach/channels.json`（ok / fail / streak_fail / suspend_until）。
 连续失败 ≥3 次的路进**挂起**，退避 10 分钟 → 30 分钟 → 2 小时封顶；挂起期内标 `🔇 挂起中，N 分钟后自动重试`，
 到期自动放行一次（成功清零、失败继续升级）。跳过不等于失败 —— 本轮没请求的通道不计入连败。
 要立即复检加 `--force`，或用 `--on <key>` 显式点名（点名会绕过挂起）。
+
+**社媒平台通道（deep 档，16 路）**：`weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads`（搜索）+ `weibohot douyinhot kuaishouhot`（热榜，与查询词无关）。都走自研 `scripts/socialfree.py`（只打公开端点）：热榜直连 weibo hot_band / iesdouyin / 快手 graphql；youtube、reddit（pullpush）、weibo 搜索优先直连，其余用 anysearch 匿名索引做 `site:` 查询，失败码映射到同一套挂起机制（限流/匿名额度用尽/上游失败/空结果）。热榜稳定；搜索类受匿名配额影响大，`--on` 点名或 `--deep` 才跑，默认 base 不含。
 
 > 早期版本是「连败 3 次永久拉黑，只有成功才清零」—— 被拉黑的通道不再发请求，
 > 也就永远拿不到「成功」，从此静默消失、分不清坏了还是修好了。挂起到期重试解决这个死锁。
