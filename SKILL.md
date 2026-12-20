@@ -38,12 +38,10 @@ upstream:
 > 未配置清单时最多运行 22 条 base 路由；`--deep` 可将注册路由扩展到 43 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
 > 国内版 XHS 使用可选的 `xhs` CLI；缺少 CLI 时标记未配置并跳过。站点登录态问题由 CLI 返回，不会自动登录。B站使用现有登录态。
 > 微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads 共 16 路走自研 `scripts/socialfree.py`（公开端点，无账号无 key；热榜直连公开接口，搜索类能直连就直连、其余走 anysearch 匿名索引的 site: 查询），不需要额外安装 CLI。
-> 缺少千帆配套技能时也标记未配置并跳过，不增加故障连败。
+> 千帆搜索已内置为 `scripts/qianfan_search.py`（5 个搜索 API + 每日免费配额调度，无需外部技能）。
 > —— **不铺开不是省钱，是把信息漏掉**。
 > 例外只有 L1 点查（2 路互证，`--on hn,<最相关一路>`）。
 >
-> 🧩 **配套技能（不在本仓里）**：千帆那一路靠第三方技能 `baiduaisearchwithquota`（克隆版目录名）或
-> `baidu-ai-search`（viking 按 slug 落的目录名），两者同一个包。只装 d-reach 不装它，千帆路会标记未配置并跳过；其他启用通道继续执行。装法：`git clone https://github.com/Stan-Xia/zhisou-skill.git ~/.agents/skills/baiduaisearchwithquota`。
 
 把"用户想找信息"翻译成"用哪个通道、怎么调用"。`SKILL.md` 和 `references/` 提供路由规则；`scripts/fanout.sh` 负责并发调用并按正向清单选路，`scripts/quota.py` 记录限额通道使用。
 
@@ -126,7 +124,7 @@ Exa 立刻命中官方 wiki 和真实 issue）——长尾限定词交给 LangSe
 再单独跑一轮反证。首轮与追深轮的来源**不合并计数**（要的是互相印证，不是凑数）。
 
 **免费优先**：`fanout-defaults.json` 显式列出默认启用的 base 路由；没有配置文件时最多运行 22 条 base 路由。
-XHS、知乎、千帆等路线是否运行由清单决定；缺少 xhs CLI 或千帆依赖时显示未配置并跳过。
+XHS、知乎、千帆等路线是否运行由清单决定；缺少 xhs CLI 或 `BAIDU_API_KEY` 时显示未配置并跳过。
 `--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 43 条。
 **L3 无条件铺**（实测月余量 >96%，不用省着），L2 视首轮缺口补铺。
 

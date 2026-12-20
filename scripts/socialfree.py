@@ -372,6 +372,9 @@ PLATFORMS = set(SITE_QUERY) | set(NATIVE_SEARCH)
 
 
 def run_search(platform: str, query: str, limit: int) -> dict:
+    if platform not in NATIVE_SEARCH and platform not in SITE_QUERY:
+        return {"status": "failed", "items": [],
+                "errors": [{"code": "unsupported", "message": f"不支持的平台：{platform}"}]}
     native = NATIVE_SEARCH.get(platform)
     if native is not None:
         try:

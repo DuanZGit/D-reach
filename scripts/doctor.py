@@ -35,10 +35,10 @@ LOAD_KEY = HERE / "load_key.sh"
 # key 必须与 fanout.sh 的 SECTIONS 一一对应（缺/多都会在启动时报错）。
 CHANNELS = {
     "qianfan": dict(
-        skill_dirs=("baiduaisearchwithquota", "baidu-ai-search"),
+        required_keys=("BAIDU_API_KEY",),
         cost="免费(自带配额)", caps=("综合", "中文"),
-        hosts=("本机千帆技能",), live=False,
-        note="AI 浓缩回答，非来源链接"),
+        hosts=("qianfan.baidubce.com", "appbuilder.baidu.com"), live=False,
+        note="内置 qianfan_search.py（5 个搜索 API 配额调度）；AI 浓缩回答，非来源链接"),
     "gh": dict(
         optional_keys=("GITHUB_TOKEN",), cli=("gh",),
         cost="免费", caps=("英文", "技术"),

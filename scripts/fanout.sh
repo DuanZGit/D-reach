@@ -61,15 +61,17 @@ _run_chan() {  # $1=label $2=函数名；计时关闭时直接跑，不做任何
 _SELF=$(readlink -f -- "$0" 2>/dev/null) || _SELF="$0"
 DIR="$(CDPATH= cd -- "$(dirname -- "$_SELF")" && pwd -P)"
 QUOTA="$DIR/quota.py"
+# Rust 等价实现优先（原生二进制，单次调用 ~5ms；缺失时回退 python3）
+QUOTA_BIN="$DIR/quota-rs"
+[ -x "$QUOTA_BIN" ] || QUOTA_BIN=""
+quota_run() {
+  if [ -n "$QUOTA_BIN" ]; then "$QUOTA_BIN" "$@"; else python3 "$QUOTA" "$@"; fi
+}
+# 启动期 route_config / prelude 同理：原生二进制优先，缺失时回退 python3
+DREACH_BIN="$DIR/dreach-rs"
+[ -x "$DREACH_BIN" ] || DREACH_BIN=""
 DEFAULTS_FILE="${D_REACH_DEFAULTS_FILE:-$HOME/.agent-reach/fanout-defaults.json}"
-SKILLS="$HOME/.agents/skills"; [ -d "$SKILLS" ] || SKILLS=/var/minis/skills
-# 千帆配套技能目录名有两版：历史/本机 baiduaisearchwithquota，viking 分发版按 slug 落成
-# baidu-ai-search。两个都探，先命中先用；都没有时 qianfan 标记未配置并跳过。
-BAIDU=""
-for _bd in "$SKILLS/baiduaisearchwithquota/scripts" "$SKILLS/baidu-ai-search/scripts"; do
-  [ -f "$_bd/smart_search.py" ] && { BAIDU="$_bd"; break; }
-done
-[ -n "$BAIDU" ] || BAIDU="$SKILLS/baiduaisearchwithquota/scripts"
+QIANFAN="$DIR/qianfan_search.py"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch fcs wiki xhs bili"
 DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot"
@@ -98,8 +100,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$LIST" = "1" ]; then
-  python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
-    --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
+  if [ -n "$DREACH_BIN" ]; then
+    "$DREACH_BIN" route-config --script "$0" --defaults "$DEFAULTS_FILE" \
+      --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
+  else
+    python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
+      --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
+  fi
   exit $?
 fi
 ENQ="${ENQ:-$Q}"   # 没给 --en 时英文通道退回原 query，行为与改动前一致
@@ -123,6 +130,10 @@ export D_REACH_RECENCY="$RECENCY" D_REACH_DOMAINS="$DOMAINS" D_REACH_TBS="$_TBS"
 #   ④ 健康挂起清单 ⑤ 导出给子进程的域名过滤环境变量
 # 合并成一个 python3 后 eval 回 bash；路由配置错误仍按原样 exit 2。
 HEALTH="${D_REACH_HEALTH:-$HOME/.agent-reach/channels.json}"
+if [ -n "$DREACH_BIN" ]; then
+  _PRELUDE=$("$DREACH_BIN" prelude "$DIR" "$0" "$DEFAULTS_FILE" "$BASE_CHANNELS" "$DEEP_CHANNELS" "$DOMAINS" "$ENQ" "$HEALTH") ||
+    { echo "[fanout] 路由配置加载失败（原因见上一条）；配置文件：$DEFAULTS_FILE" >&2; exit 2; }
+else
 _PRELUDE=$(python3 - "$DIR" "$0" "$DEFAULTS_FILE" "$BASE_CHANNELS" "$DEEP_CHANNELS" "$DOMAINS" "$ENQ" "$HEALTH" <<'PYPRELUDE'
 import json, re, shlex, sys
 from datetime import datetime, timezone
@@ -183,6 +194,7 @@ print("DEFAULT_LISTS_BASE=" + shlex.quote(",".join(data["enabledByDefault"])))
 print("DEFAULT_LISTS_DEEP=" + shlex.quote(",".join(data["enabledForDeep"])))
 PYPRELUDE
 ) || { echo "[fanout] 路由配置加载失败（原因见上一条）；配置文件：$DEFAULTS_FILE" >&2; exit 2; }
+fi
 eval "$_PRELUDE"
 export D_REACH_INC_JSON D_REACH_EXC_JSON
 
@@ -286,7 +298,7 @@ gate() {
   elif [ "$svc" = "wiki" ]; then
     return 0   # Wikipedia REST API 完全免费无限量，不验 key 不记账
   fi
-  python3 "$QUOTA" check "$svc" "$quota_n" >/dev/null 2>&1; _qrc=$?
+  quota_run check "$svc" "$quota_n" >/dev/null 2>&1; _qrc=$?
   # 0=正常，2=已过裕度线（仍可跑）；1=越免费线 → 跳过
   if [ "$_qrc" = "1" ]; then
     echo "quota" > "$TMP/skip.$svc"; return 1
@@ -296,7 +308,7 @@ gate() {
 
 # 成功后真扣额度（失败不扣：宁少记不多记）
 charge() {
-  python3 "$QUOTA" use "$1" "${2:-1}" >/dev/null 2>&1 || true
+  quota_run use "$1" "${2:-1}" >/dev/null 2>&1 || true
 }
 want() {
   local channel="$1"
@@ -580,9 +592,9 @@ f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
   fi
 }
 f_qianfan() { # 百度千帆：生成式综合答案（非来源链接！）
-  [ -f "$BAIDU/smart_search.py" ] || { echo "not-configured" > "$TMP/skip.qianfan"; echo "千帆配套技能未安装；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"; return 0; }
+  [ -f "$QIANFAN" ] || { echo "not-configured" > "$TMP/skip.qianfan"; echo "千帆搜索脚本缺失；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"; return 0; }
   run_command_with_timeout 30 "$TMP/qianfan.raw" "$TMP/qianfan.err" \
-    python3 "$BAIDU/smart_search.py" search "$ZHQ"
+    python3 "$QIANFAN" search "$ZHQ"
   _qrc=$?
   sed -e '/^--- 配额状态 ---/,$d' -e '/^\[调度\]/d' "$TMP/qianfan.raw" > "$TMP/qianfan.txt" 2>/dev/null
   # 千帆报错时绝不能把错误文本当「AI 答案」渲染：报错、空输出、或 stderr 有内容 → 标 err
@@ -935,9 +947,9 @@ PYPICK
 launch() {   # $1 = 函数名；失败不拖垮整体
   fn="$1"; key="${fn#f_}"
   want "$key" || return 0
-  if [ "$key" = "qianfan" ] && [ ! -f "$BAIDU/smart_search.py" ]; then
+  if [ "$key" = "qianfan" ] && [ ! -f "$QIANFAN" ]; then
     echo "not-configured" > "$TMP/skip.qianfan"
-    echo "千帆配套技能未安装；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"
+    echo "千帆搜索脚本缺失；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"
     return 0
   fi
   if [ "$key" = "bili" ] && ! command -v bilibili >/dev/null 2>&1; then
@@ -1007,6 +1019,10 @@ D_REACH_FP=$(cat "$DIR/fanout.sh" "$DIR/route_config.py" | md5sum 2>/dev/null | 
 export D_REACH_FP
 
 _merge_t0=""; if [ -n "$_T_START" ]; then _now_ms; _merge_t0=$_NOW; fi
+if [ -n "$DREACH_BIN" ]; then
+  D_REACH_ZHQ="$ZHQ" D_REACH_ENQ="$ENQ" D_REACH_DUAL="$DUAL" D_REACH_BILINGUAL="$BILINGUAL" \
+  "$DREACH_BIN" merge "$TMP" "$Q" "$N" "$DEEP" "$ON" "$DEFAULT_DISABLED"
+else
 D_REACH_ZHQ="$ZHQ" D_REACH_ENQ="$ENQ" D_REACH_DUAL="$DUAL" D_REACH_BILINGUAL="$BILINGUAL" \
 python3 - "$TMP" "$Q" "$N" "$DEEP" "$ON" "$DEFAULT_DISABLED" <<'PY'
 import contextlib, fcntl, json, os, re, sys, html, pathlib, time
@@ -2241,6 +2257,7 @@ try:
 except Exception:
     pass
 PY
+fi
 
 if [ -n "$_T_START" ]; then
   _now_ms; _timing merge $((_NOW - _merge_t0)); _timing total $((_NOW - _T_START))
