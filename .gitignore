@@ -39,3 +39,10 @@ node_modules/
 # perf A/B 用的旧代码副本（含 node_modules 软链），只留本地
 perf/*/base-tree/
 perf/*/stub-tree/
+
+# Rust build artifacts (native/quota-rs)
+native/*/target/
+
+# Rust 编译产物（发布时或本机 cargo build 生成到 scripts/）
+scripts/dreach-rs
+scripts/quota-rs
