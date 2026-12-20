@@ -2,7 +2,12 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.0.8`
+当前版本：`1.0.9`
+
+## 1.0.9 — 2026-12-20
+
+- feat(native): 纳入 Rust 加速模块源码（dreach-rs / quota-rs）与性能基准；二进制不入库 (d93192f)
+- feat(qianfan): 千帆搜索内置为 scripts/qianfan_search.py（5 API 配额调度），去掉外部技能依赖；修 socialfree 未知平台校验 (b0d05e8)
 
 ## 1.0.8 — 2026-12-19
 

@@ -59,7 +59,8 @@ _run_chan() {  # $1=label $2=函数名；计时关闭时直接跑，不做任何
 # 解析自身软链再取目录：plugin/scripts 里是逐文件软链（指向本技能真目录），
 # 直接取 dirname($0) 会停在 plugin/scripts，那里没有 route_config.py 这类新加脚本。
 _SELF=$(readlink -f -- "$0" 2>/dev/null) || _SELF="$0"
-DIR="$(CDPATH= cd -- "$(dirname -- "$_SELF")" && pwd -P)"
+case "$_SELF" in */*) _SDIR="${_SELF%/*}" ;; *) _SDIR="." ;; esac
+DIR="$(CDPATH= cd -- "$_SDIR" && pwd -P)"
 QUOTA="$DIR/quota.py"
 # Rust 等价实现优先（原生二进制，单次调用 ~5ms；缺失时回退 python3）
 QUOTA_BIN="$DIR/quota-rs"
@@ -73,6 +74,17 @@ DREACH_BIN="$DIR/dreach-rs"
 DEFAULTS_FILE="${D_REACH_DEFAULTS_FILE:-$HOME/.agent-reach/fanout-defaults.json}"
 QIANFAN="$DIR/qianfan_search.py"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
+# 纯 bash 的 JSON 字符串转义 / CJK 检测：替换每路通道起一次 python3 的固定开销（~25ms/次）
+json_esc() {
+  local s="$1"
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+has_cjk() {
+  local LC_ALL=C
+  case "$1" in *[$'\xe4'-$'\xe9']*) return 0 ;; esac
+  return 1
+}
 BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch fcs wiki xhs bili"
 DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot"
 KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
@@ -202,7 +214,7 @@ export D_REACH_INC_JSON D_REACH_EXC_JSON
 if [ "$ON_SET" = "1" ]; then
   [ -n "$ON" ] || { echo "[fanout] --on 需要通道名" >&2; exit 2; }
   _bad=""; _good=""
-  for _c in $(echo "$ON" | tr ',' ' '); do
+  for _c in ${ON//,/ }; do
     case " $KNOWN " in *" $_c "*) _good="$_good,$_c" ;; *) _bad="$_bad $_c" ;; esac
   done
   if [ -n "$_bad" ]; then
@@ -375,34 +387,6 @@ with open(lock_path, "a+") as lh:
 PY
 }
 
-run_command_with_timeout() {
-  local seconds="$1" output="$2" error="$3"
-  shift 3
-  python3 -c '
-import os, signal, subprocess, sys
-seconds, output, error = float(sys.argv[1]), sys.argv[2], sys.argv[3]
-with open(output, "wb") as out, open(error, "wb") as err:
-    proc = subprocess.Popen(sys.argv[4:], stdout=out, stderr=err, start_new_session=True)
-    def _stop(signum, _frame):
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except Exception:
-            proc.terminate()
-        sys.exit(128 + signum)
-    signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGINT, _stop)
-    try:
-        rc = proc.wait(timeout=seconds)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            proc.kill()
-        proc.wait()
-        sys.exit(124)
-    sys.exit(rc)
-' "$seconds" "$output" "$error" "$@"
-}
 
 f_xhs() {    # 国内版小红书（需 xhs CLI 登录态；冷却 2 分钟）
   local left rc
@@ -452,7 +436,7 @@ f_bili() {   # B 站视频搜索（需登录态；冷却 90 秒）
 }
 
 # ---------- 自研免费社媒通道（scripts/socialfree.py，公开端点，无账号无 key） ----------
-# 13 个平台搜索 + 3 个热榜：能直连的走平台公开接口（weibo 搜索、youtube、reddit），
+# 13 个平台搜索 + 3 个热榜：能直连的走平台公开接口（youtube、reddit），
 # 其余用 anysearch 匿名索引做 site: 查询；纯免费，不含任何付费路径。
 SOCIALFREE="$DIR/socialfree.py"
 socialfree_classify() {   # $1=key；把解析出的失败码映射成 fanout 的挂起码，其余留给解析器
@@ -554,7 +538,7 @@ f_hn() {     # HN 深技术讨论
 f_jj() {     # 掘金 中文技术长尾
   curl -s --max-time 12 -H 'Content-Type: application/json' -X POST \
     "https://api.juejin.cn/search_api/v1/search" \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"key_word":sys.argv[1],"id_type":0,"cursor":"0","limit":5,"search_type":0}))' "$ZHQ")" \
+    -d "{\"key_word\":\"$(json_esc "$ZHQ")\",\"id_type\":0,\"cursor\":\"0\",\"limit\":5,\"search_type\":0}" \
     -o "$TMP/jj.json" -w '%{http_code}' > "$TMP/jj.http" 2>/dev/null
 }
 f_oalex() {  # OpenAlex 学术
@@ -593,8 +577,7 @@ f_fcdev() {  # Firecrawl Developer Index（70M+ 一手源）
 }
 f_qianfan() { # 百度千帆：生成式综合答案（非来源链接！）
   [ -f "$QIANFAN" ] || { echo "not-configured" > "$TMP/skip.qianfan"; echo "千帆搜索脚本缺失；本轮按未配置跳过，不计为渠道故障。" > "$TMP/qianfan.txt"; return 0; }
-  run_command_with_timeout 30 "$TMP/qianfan.raw" "$TMP/qianfan.err" \
-    python3 "$QIANFAN" search "$ZHQ"
+  timeout --foreground 30 python3 "$QIANFAN" search "$ZHQ" > "$TMP/qianfan.raw" 2> "$TMP/qianfan.err"
   _qrc=$?
   sed -e '/^--- 配额状态 ---/,$d' -e '/^\[调度\]/d' "$TMP/qianfan.raw" > "$TMP/qianfan.txt" 2>/dev/null
   # 千帆报错时绝不能把错误文本当「AI 答案」渲染：报错、空输出、或 stderr 有内容 → 标 err
@@ -674,7 +657,8 @@ f_langsearch() {
   gate langsearch || return 0
   curl -s --max-time 30 -X POST "https://api.langsearch.com/v1/web-search" \
     -H "Authorization: Bearer $LS_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,os,sys;b={"query":sys.argv[1],"count":20};f={"day":"oneDay","week":"oneWeek","month":"oneMonth","year":"oneYear"}.get(os.environ.get("D_REACH_RECENCY",""));b.update({"freshness":f} if f else {});print(json.dumps(b))' "$ENQ")" \
+    -d "$( _f=""; case "$RECENCY" in day) _f=oneDay;; week) _f=oneWeek;; month) _f=oneMonth;; year) _f=oneYear;; esac
+      if [ -n "$_f" ]; then printf '{"query":"%s","count":20,"freshness":"%s"}' "$(json_esc "$ENQ")" "$_f"; else printf '{"query":"%s","count":20}' "$(json_esc "$ENQ")"; fi )" \
     -o "$TMP/langsearch.json" -w '%{http_code}' > "$TMP/langsearch.http" 2>/dev/null
   [ "$(cat "$TMP/langsearch.http" 2>/dev/null)" = "200" ] && charge langsearch
 }
@@ -705,7 +689,8 @@ f_serper() {
   gate serper || return 0
   curl -s --max-time 20 -X POST "https://google.serper.dev/search" \
     -H "X-API-KEY: $SP_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,os,sys,re;q=sys.argv[1];b={"q":q,"num":10,"gl":"cn" if re.search(r"[\u4e00-\u9fff]",q) else "us","hl":"zh-cn" if re.search(r"[\u4e00-\u9fff]",q) else "en"};t=os.environ.get("D_REACH_TBS","");b.update({"tbs":t} if t else {});print(json.dumps(b))' "$Q")" \
+    -d "$( _gl=us _hl=en; has_cjk "$Q" && { _gl=cn; _hl=zh-cn; }
+      if [ -n "$_TBS" ]; then printf '{"q":"%s","num":10,"gl":"%s","hl":"%s","tbs":"%s"}' "$(json_esc "$Q")" "$_gl" "$_hl" "$_TBS"; else printf '{"q":"%s","num":10,"gl":"%s","hl":"%s"}' "$(json_esc "$Q")" "$_gl" "$_hl"; fi )" \
     -o "$TMP/serper.json" -w '%{http_code}' > "$TMP/serper.http" 2>/dev/null
   [ "$(cat "$TMP/serper.http" 2>/dev/null)" = "200" ] && charge serper
 }
@@ -714,21 +699,18 @@ f_tavily() {   # Tavily keyless：无账号无 key，结果带 1400 字级正文
   # 与 serper 的区别：serper 只给标题+两行 snippet，它给整段正文，中文 query 实测 5/5 命中。
   curl -s --max-time 20 -X POST "https://api.tavily.com/search" \
     -H 'Content-Type: application/json' -H 'X-Tavily-Access-Mode: keyless' \
-    -d "$(python3 -c 'import json,os,sys
-b={"query":sys.argv[1],"max_results":8}
-tr=os.environ.get("D_REACH_RECENCY","")
-if tr in ("day","week","month","year"): b["time_range"]=tr
-inc=json.loads(os.environ.get("D_REACH_INC_JSON") or "[]"); exc=json.loads(os.environ.get("D_REACH_EXC_JSON") or "[]")
-if inc: b["include_domains"]=inc
-if exc: b["exclude_domains"]=exc
-print(json.dumps(b))' "$ENQ")" \
+    -d "$( _b="{\"query\":\"$(json_esc "$ENQ")\",\"max_results\":8"
+      case "$RECENCY" in day|week|month|year) _b="$_b,\"time_range\":\"$RECENCY\"" ;; esac
+      [ -n "$D_REACH_INC_JSON" ] && [ "$D_REACH_INC_JSON" != "[]" ] && _b="$_b,\"include_domains\":$D_REACH_INC_JSON"
+      [ -n "$D_REACH_EXC_JSON" ] && [ "$D_REACH_EXC_JSON" != "[]" ] && _b="$_b,\"exclude_domains\":$D_REACH_EXC_JSON"
+      printf '%s}' "$_b" )" \
     -o "$TMP/tavily.json" -w '%{http_code}' > "$TMP/tavily.http" 2>/dev/null
 }
 f_parallel() {   # Parallel 免费 MCP（web_search）：无 key 无账号，结果带 excerpts + 发布日期
   # 握手 3 步、每步 40s 上限，卡住时会把整轮拖到 2 分钟（2026-12-04 实测 126s）→ 外层统一 25s 封顶
   # 走 MCP 握手（initialize → notifications/initialized → tools/call），交给 mcp_call.py。
   D_REACH_MCP_BUDGET=22 timeout --foreground 25 python3 "$DIR/mcp_call.py" https://mcp.parallel.ai/mcp web_search \
-    "$(python3 -c 'import json,sys;q=sys.argv[1];print(json.dumps({"objective":q,"search_queries":[q]}))' "$ENQ")" \
+    "$( _q=$(json_esc "$ENQ"); printf '{"objective":"%s","search_queries":["%s"]}' "$_q" "$_q" )" \
     > "$TMP/parallel.json" 2>/dev/null
   # 失败时脚本打 MCP_ERROR 行（不是 JSON），标 skip 而不是让解析器报「无响应」
   if [ "$(head -c 11 "$TMP/parallel.json" 2>/dev/null)" = "MCP_ERROR: " ]; then
@@ -750,7 +732,7 @@ f_youcom() {   # You.com 官方 Search API（X-API-Key），免费档 100 次/�
   fi
   # 免 Key MCP 兜底：网关会 403 掉 Python-urllib 默认 UA，mcp_call.py 里已固定 d-reach/1.0。
   D_REACH_MCP_BUDGET=22 timeout --foreground 25 python3 "$DIR/mcp_call.py" "https://api.you.com/mcp?profile=free" you-search \
-    "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"count":6}))' "$ENQ")" \
+    "$(printf '{"query":"%s","count":6}' "$(json_esc "$ENQ")")" \
     > "$TMP/youcom.json" 2>/dev/null
   if [ "$(head -c 11 "$TMP/youcom.json" 2>/dev/null)" = "MCP_ERROR: " ]; then
     head -c 300 "$TMP/youcom.json" > "$TMP/skip.youcom"
@@ -761,10 +743,8 @@ f_anysearch() {   # AnySearch：1000 次/天免费，20+ 垂直领域（法律/�
   # 带 key 与匿名共享同一个 daily free quota，但带 key 不按 IP 算 —— 共享出口 IP 更稳。
   # zone 按 query 语言自动切 cn / intl。
   _ask=$(sh "$DIR/load_key.sh" ANYSEARCH_API_KEY https://anysearch.com 2>/dev/null) || _ask=""
-  _abody=$(python3 -c 'import json,re,sys
-q=sys.argv[1]
-z="cn" if re.search(r"[\u4e00-\u9fff]", q) else "intl"
-print(json.dumps({"query":q,"max_results":6,"zone":z}))' "$Q")
+  _az=cn; has_cjk "$Q" || _az=intl
+  _abody=$(printf '{"query":"%s","max_results":6,"zone":"%s"}' "$(json_esc "$Q")" "$_az")
   if [ -n "$_ask" ]; then
     curl -s --max-time 22 -X POST "https://api.anysearch.com/v1/search" \
       -H "Authorization: Bearer $_ask" -H 'Content-Type: application/json' \
@@ -781,7 +761,7 @@ f_zhihu() {   # 知乎开放平台站内搜索：需 ZHIHU_SEARCH_API_KEY（官�
   curl -s --max-time 20 -G 'https://developer.zhihu.com/api/v1/content/zhihu_search' \
     --data-urlencode "Query=$ZHQ" -d "Count=8" \
     -H "Authorization: Bearer $_zk" \
-    -H "X-Request-Timestamp: $(date +%s)" \
+    -H "X-Request-Timestamp: ${EPOCHSECONDS:-$(date +%s)}" \
     -o "$TMP/zhihu.json" -w '%{http_code}' > "$TMP/zhihu.http" 2>/dev/null
 }
 f_zhihuall() {   # 知乎开放平台全网搜索：5000 次/日限免，中文全网（权威分级），需 ZHIHU_SEARCH_API_KEY
@@ -789,7 +769,7 @@ f_zhihuall() {   # 知乎开放平台全网搜索：5000 次/日限免，中文�
   curl -s --max-time 20 -G 'https://developer.zhihu.com/api/v1/content/global_search' \
     --data-urlencode "Query=$ZHQ" -d 'Count=8' \
     -H "Authorization: Bearer $_zk" \
-    -H "X-Request-Timestamp: $(date +%s)" \
+    -H "X-Request-Timestamp: ${EPOCHSECONDS:-$(date +%s)}" \
     -o "$TMP/zhihuall.json" -w '%{http_code}' > "$TMP/zhihuall.http" 2>/dev/null
 }
 f_zhihuhot() {   # 知乎热榜：全站热点，与查询词无关（100 次/日限免），deep 档或 --on 时跑
@@ -797,15 +777,15 @@ f_zhihuhot() {   # 知乎热榜：全站热点，与查询词无关（100 次/�
   curl -s --max-time 15 -G 'https://developer.zhihu.com/api/v1/content/hot_list' \
     -d 'Limit=15' \
     -H "Authorization: Bearer $_zk" \
-    -H "X-Request-Timestamp: $(date +%s)" \
+    -H "X-Request-Timestamp: ${EPOCHSECONDS:-$(date +%s)}" \
     -o "$TMP/zhihuhot.json" -w '%{http_code}' > "$TMP/zhihuhot.http" 2>/dev/null
 }
 f_zhida() {   # 知乎直答（OpenAI 兼容 /v1/chat/completions）：AI 摘要，非来源（100 次/日）
   _zk=$(sh "$DIR/load_key.sh" ZHIHU_SEARCH_API_KEY https://developer.zhihu.com 2>/dev/null) || { echo "key" > "$TMP/skip.zhida"; return 1; }
-  _zbody=$(python3 -c 'import json,sys;print(json.dumps({"model":"zhida-fast-1p5","messages":[{"role":"user","content":sys.argv[1]}],"stream":False}))' "$ZHQ")
+  _zbody=$(printf '{"model":"zhida-fast-1p5","messages":[{"role":"user","content":"%s"}],"stream":false}' "$(json_esc "$ZHQ")")
   curl -s --max-time 45 -X POST 'https://developer.zhihu.com/v1/chat/completions' \
     -H "Authorization: Bearer $_zk" \
-    -H "X-Request-Timestamp: $(date +%s)" \
+    -H "X-Request-Timestamp: ${EPOCHSECONDS:-$(date +%s)}" \
     -H 'Content-Type: application/json' -d "$_zbody" \
     -o "$TMP/zhida.json" -w '%{http_code}' > "$TMP/zhida.http" 2>/dev/null
 }
@@ -833,7 +813,7 @@ f_fcs() {   # Firecrawl v2 Search：全站搜索，结果质量高（GitHub issu
   gate firecrawl_search "$fcs_estimate" || return 0
   curl -sS --max-time 25 -X POST "https://api.firecrawl.dev/v2/search" \
     -H "Authorization: Bearer $FC_KEY" -H 'Content-Type: application/json' \
-    -d "$(python3 -c 'import json,sys;print(json.dumps({"query":sys.argv[1],"limit":int(sys.argv[2])}))' "$ENQ" "$fcs_limit")" \
+    -d "$(printf '{"query":"%s","limit":%d}' "$(json_esc "$ENQ")" "$fcs_limit")" \
     -o "$TMP/fcs.json" -w '%{http_code}' > "$TMP/fcs.http" 2> "$TMP/fcs.err" || curl_rc=$?
   printf '%s' "$curl_rc" > "$TMP/fcs.rc"
   if [ "$(cat "$TMP/fcs.http" 2>/dev/null)" = "200" ]; then
@@ -980,9 +960,9 @@ launch() {   # $1 = 函数名；失败不拖垮整体
   ( _run_chan "$key" "$fn" ) &
 }
 # 本轮起始时间必须在 launch 之前确定（调用方已给就沿用，比如插件那边能算得更准）
-[ -n "${D_REACH_T0:-}" ] || D_REACH_T0=$(date +%s)
+[ -n "${D_REACH_T0:-}" ] || D_REACH_T0=${EPOCHSECONDS:-$(date +%s)}
 export D_REACH_T0
-if [ -n "$_T_START" ]; then _timing startup $(( $(date +%s%3N) - _T_START )); fi
+if [ -n "$_T_START" ]; then _now_ms; _timing startup $((_NOW - _T_START)); fi
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
@@ -1015,7 +995,8 @@ if [ -n "$_T_START" ]; then _now_ms; _timing wait $((_NOW - _wait_t0)); fi
 # ---------- 渲染 ----------
 # 脚本指纹：通道的「这路坏了/要登录」结论绑定它。改了脚本旧结论自动作废，
 # 不用手删 channels.json（照 Agent-Reach 的 fingerprint 失效机制）。
-D_REACH_FP=$(cat "$DIR/fanout.sh" "$DIR/route_config.py" | md5sum 2>/dev/null | cut -c1-8)
+_fp=$(md5sum "$DIR/fanout.sh" "$DIR/route_config.py" 2>/dev/null | md5sum 2>/dev/null)
+D_REACH_FP="${_fp:0:8}"
 export D_REACH_FP
 
 _merge_t0=""; if [ -n "$_T_START" ]; then _now_ms; _merge_t0=$_NOW; fi
@@ -2269,7 +2250,8 @@ fi
 # D_REACH_SKIP_PROBE=1 可关；失败只进日志，不影响本轮结果。
 if [ "${D_REACH_SKIP_PROBE:-0}" != "1" ]; then
   _probe_log="${D_REACH_PROBE_LOG:-$HOME/.agent-reach/quota-probe.log}"
-  mkdir -p "$(dirname "$_probe_log")" 2>/dev/null
+  _probe_dir="${_probe_log%/*}"; [ "$_probe_dir" = "$_probe_log" ] && _probe_dir="."
+  mkdir -p "$_probe_dir" 2>/dev/null
   python3 "$DIR/quota_probe.py" --quiet >>"$_probe_log" 2>&1 &
   # 脱离 job 表：否则上面的软超时/收尾会把这次校准当成本轮通道一起等
   disown 2>/dev/null || true

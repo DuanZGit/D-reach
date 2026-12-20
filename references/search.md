@@ -4,7 +4,7 @@
 
 # 搜索工具
 
-> **主路由表在 `SKILL.md`，国内环境通道实测清单在 [`cn-reach.md`](cn-reach.md)。本文只补参数细节，不重复路由。** 默认启用通道由 `~/.agent-reach/fanout-defaults.json` 的正向清单控制；无配置时最多运行 22 条 base 路由，`--deep` 最多 27 条。
+> **主路由表在 `SKILL.md`，国内环境通道实测清单在 [`cn-reach.md`](cn-reach.md)。本文只补参数细节，不重复路由。** 默认启用通道由 `~/.agent-reach/fanout-defaults.json` 的正向清单控制；无配置时最多运行 22 条 base 路由，`--deep` 最多 43 条。
 
 ## 调研强度与调用序列
 
@@ -42,7 +42,7 @@ curl -s --max-time 30 "https://r.jina.ai/https://blog.rust-lang.org/"
 
 | 轮 | 做什么 | 用什么 |
 |---|---|---|
-| 1 广撒 | 中英文 + 学术 + 编程一手源 + 全网覆盖一次全铺 | `fanout.sh "<query>" --deep`（最多 27 条路由） |
+| 1 广撒 | 中英文 + 学术 + 编程一手源 + 全网覆盖一次全铺 | `fanout.sh "<query>" --deep`（最多 43 条路由） |
 | 2 追深 | 把首轮捞到的人名/机构/版本/术语回灌成新查询 | `fanout.sh "<回灌词> 原理/对比/评测" --deep` |
 | 3 反证 | `<主题> 缺点/失败/不推荐/争议/vs 替代` | `fanout.sh "<主题> 缺点 不推荐" --deep`；反证轮**不并入**前两轮计数 |
 

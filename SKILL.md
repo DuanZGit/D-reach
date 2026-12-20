@@ -231,7 +231,7 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 到期自动放行一次（成功清零、失败继续升级）。跳过不等于失败 —— 本轮没请求的通道不计入连败。
 要立即复检加 `--force`，或用 `--on <key>` 显式点名（点名会绕过挂起）。
 
-**社媒平台通道（deep 档，16 路）**：`weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads`（搜索）+ `weibohot douyinhot kuaishouhot`（热榜，与查询词无关）。都走自研 `scripts/socialfree.py`（只打公开端点）：热榜直连 weibo hot_band / iesdouyin / 快手 graphql；youtube、reddit（pullpush）、weibo 搜索优先直连，其余用 anysearch 匿名索引做 `site:` 查询，失败码映射到同一套挂起机制（限流/匿名额度用尽/上游失败/空结果）。热榜稳定；搜索类受匿名配额影响大，`--on` 点名或 `--deep` 才跑，默认 base 不含。
+**社媒平台通道（deep 档，16 路）**：`weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads`（搜索）+ `weibohot douyinhot kuaishouhot`（热榜，与查询词无关）。都走自研 `scripts/socialfree.py`（只打公开端点）：热榜直连 weibo hot_band / iesdouyin / 快手 graphql；youtube、reddit（pullpush）搜索优先直连，其余（含微博搜索）用 anysearch 匿名索引做 `site:` 查询，失败码映射到同一套挂起机制（限流/匿名额度用尽/上游失败/空结果）。热榜稳定；搜索类受匿名配额影响大，`--on` 点名或 `--deep` 才跑，默认 base 不含。
 
 > 早期版本是「连败 3 次永久拉黑，只有成功才清零」—— 被拉黑的通道不再发请求，
 > 也就永远拿不到「成功」，从此静默消失、分不清坏了还是修好了。挂起到期重试解决这个死锁。

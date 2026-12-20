@@ -28,7 +28,7 @@
 `gh` / `yt-dlp` / DeepWiki / StackExchange / HN / OpenAlex / Crossref / 掘金 / SegmentFault /
 Wikipedia / Tavily keyless / Parallel keyless。
 
-这些是深挖的主力 —— 不消耗额度，所以 `--deep` 档才敢一次铺开 27 条。
+这些是深挖的主力 —— 不消耗额度，所以 `--deep` 档才敢一次铺开 43 条。
 
 ## 三、30% 裕度
 

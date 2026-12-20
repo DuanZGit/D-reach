@@ -114,7 +114,7 @@ const pkg = {
   name: NAME,
   version,
   description:
-    "Bilingual multi-channel search (27 channels) + 10-tier web fetching + video understanding — the search front door for pi, with quota accounting, SSRF guards, and a 15-minute cache",
+    "Bilingual multi-channel search (43 channels) + 11-tier web fetching + video understanding — the search front door for pi, with quota accounting, SSRF guards, and a 15-minute cache",
   type: "module",
   keywords: ["pi-package", "pi-extension", "pi-web", "search", "web-search", "scrape", "bilingual"],
   license: "MIT",

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 import re
 import sys
 import urllib.error
@@ -25,8 +24,6 @@ import urllib.request
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-             "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 
 ANYSEARCH_URL = "https://api.anysearch.com/v1/search"
 
@@ -256,77 +253,6 @@ def search_reddit(q: str, limit: int) -> list[dict]:
     return out
 
 
-def _weibo_cookie() -> str:
-    form = urllib.parse.urlencode({
-        "cb": "visitor_gray_callback",
-        "fp": '{"os":"2","browser":"Chrome131,0,0,0","fonts":"undefined","screenInfo":"1440*900*24","plugins":""}',
-    }).encode("utf-8")
-    st, raw = http("POST", "https://visitor.passport.weibo.cn/visitor/genvisitor2",
-                   {"Content-Type": "application/x-www-form-urlencoded", "Referer": "https://passport.weibo.com/"},
-                   form, timeout=10)
-    m = re.search(r'"tid"\s*:\s*"([^"]+)"', raw.decode("utf-8", "replace")) if st == 200 else None
-    if not m:
-        return ""
-    inc = "https://passport.weibo.com/visitor/visitor?" + urllib.parse.urlencode({
-        "a": "incarnate", "t": m.group(1), "w": "2", "c": "095", "gc": "",
-        "cb": "cross_domain", "from": "weibo", "_rand": f"0.{random.randint(10**9, 10**10-1)}",
-    })
-    st2, raw2 = http("GET", inc, {"Referer": "https://passport.weibo.com/"}, timeout=10)
-    t2 = raw2.decode("utf-8", "replace") if st2 == 200 else ""
-    sub = re.search(r'"sub"\s*:\s*"([^"]+)"', t2)
-    if not sub:
-        return ""
-    cookie = f"SUB={sub.group(1)}"
-    subp = re.search(r'"subp"\s*:\s*"([^"]+)"', t2)
-    if subp:
-        cookie += f"; SUBP={subp.group(1)}"
-    return cookie
-
-
-def search_weibo(q: str, limit: int) -> list[dict]:
-    cid = urllib.parse.quote(f"100103type=1&q={q}")
-    url = f"https://m.weibo.cn/api/container/getIndex?containerid={cid}&page_type=searchall&page=1"
-    headers = {"User-Agent": MOBILE_UA, "Referer": "https://m.weibo.cn/", "Accept": "application/json"}
-    cookie = _weibo_cookie()
-    if cookie:
-        headers["Cookie"] = cookie
-    st, raw = http("GET", url, headers)
-    if st in (302, 403, 429):
-        raise Limited()
-    if st != 200:
-        raise Unavailable(message=f"微博搜索返回 HTTP {st}")
-    d = jload(raw)
-    cards = (d.get("data") or {}).get("cards") if isinstance(d, dict) else None
-    if not isinstance(cards, list):
-        raise Unavailable(message="微博搜索没有返回 cards")
-    out: list[dict] = []
-    for card in cards:
-        group = card.get("card_group") if isinstance(card.get("card_group"), list) else [card]
-        for entry in group:
-            mb = entry.get("mblog")
-            if not isinstance(mb, dict):
-                continue
-            mid = str(mb.get("id") or mb.get("mid") or "")
-            text = clean(mb.get("text"), 200)
-            if not text:
-                continue
-            out.append(item(
-                title=text,
-                url=f"https://m.weibo.cn/detail/{mid}" if mid else "",
-                text=text,
-                author=(mb.get("user") or {}).get("screen_name") or "",
-                published=mb.get("created_at") or "",
-                likes=mb.get("attitudes_count"),
-                comments=mb.get("comments_count"),
-                shares=mb.get("reposts_count"),
-            ))
-            if len(out) >= limit:
-                return out
-    return out
-
-
-# ---------------- anysearch 匿名索引 ----------------
-
 def search_index(platform: str, q: str, limit: int) -> list[dict]:
     prefix = SITE_QUERY.get(platform, "")
     full = f"{prefix} {q}".strip()
@@ -363,7 +289,6 @@ def search_index(platform: str, q: str, limit: int) -> list[dict]:
 # ---------------- 入口 ----------------
 
 NATIVE_SEARCH = {
-    "weibo": search_weibo,
     "youtube": search_youtube,
     "reddit": search_reddit,
 }
