@@ -61,7 +61,7 @@ bash scripts/fanout.sh "ollama vs vllm" --deep   # 深调研：加论文/语义/
 | `d_reach` | 并发检索，跨源去重合并 | `query`、`profile`(auto/quick/base/deep)、`channels`、`detail` |
 | `d_reach_fetch` | 抓单个 URL，十一档降级 | `url`、`max_chars`、`find`（在已存全文里搜）、`id`（翻页） |
 | `d_reach_quota` | 额度与通道健康 | `refresh=true` 顺带跑官方校准 |
-| `d_reach_social` | B站 / 小红书登录态与搜索 | `platform`、`query` |
+| `d_reach_social` | B站 / 小红书 / X(Twitter) 登录态与搜索 | `platform`、`query` |
 | `d_reach_decide` | 用网页证据做类型化判断 | `state`、`questions`(choice/score/noul) |
 
 `d_reach_fetch` 的降级链：微信直连 → cookie 注入 → curl → Playwright 本地渲染 →

@@ -15,7 +15,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { appendFileSync, existsSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -4316,7 +4316,35 @@ function judgeAuth(out: string): "ok" | "expired" | null {
   return null;
 }
 
-const SOCIAL = {
+type SocialPlatform = "bili" | "xhs" | "x";
+
+interface SocialMeta {
+  bin: string;
+  whoami: string[];
+  search: (q: string, n: number) => string[];
+  authFile: string;
+  hint: string;
+  /** 认证不在进程环境里、存在该文件时，执行前解析成环境变量注入子进程。 */
+  envFile?: string;
+}
+
+/** 解析 `export KEY=VALUE` 形式的 env 文件；文件缺失返回空。 */
+function loadEnvFile(file: string): NodeJS.ProcessEnv {
+  try {
+    const out: NodeJS.ProcessEnv = {};
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (!m) continue;
+      out[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, "$2");
+    }
+    return out;
+  } catch {
+    /* 没有该文件：按无认证跑，CLI 自己会报 not_authenticated */
+    return {};
+  }
+}
+
+const SOCIAL: Record<SocialPlatform, SocialMeta> = {
   bili: {
     bin: "bilibili",
     whoami: ["bilibili", "auth", "status", "--json"],
@@ -4341,10 +4369,31 @@ const SOCIAL = {
     authFile: join(homedir(), ".xiaohongshu-cli", "cookies.json"),
     hint: "国内版 XHS 登录状态由专用扩展处理",
   },
-} as const;
+  x: {
+    // twitter CLI 只认环境变量里的 cookie，登录态存在 ~/.config/twitter-cli/env。
+    bin: "twitter",
+    whoami: ["twitter", "status"],
+    search: (q: string, n: number) => [
+      "twitter",
+      "-c",
+      "search",
+      q,
+      "-t",
+      "latest",
+      "-n",
+      String(n),
+    ],
+    authFile: join(homedir(), ".config", "twitter-cli", "env"),
+    hint: "改 ~/.config/agents/env(.local) 里的 TWITTER_AUTH_TOKEN / TWITTER_CT0 后重跑 propagate（会重新生成 ~/.config/twitter-cli/env）",
+    envFile: join(homedir(), ".config", "twitter-cli", "env"),
+  },
+};
 
-type SocialPlatform = keyof typeof SOCIAL;
-const SOCIAL_LABEL: Record<SocialPlatform, string> = { bili: "B站", xhs: "小红书" };
+const SOCIAL_LABEL: Record<SocialPlatform, string> = {
+  bili: "B站",
+  xhs: "小红书",
+  x: "X (Twitter)",
+};
 
 async function probeSocial(p: SocialPlatform, signal?: AbortSignal) {
   if (signal?.aborted) throw abortedError();
@@ -4380,6 +4429,7 @@ async function probeSocial(p: SocialPlatform, signal?: AbortSignal) {
     const r = await runCommand(meta.bin, meta.whoami.slice(1), {
       timeoutMs: 25_000,
       signal,
+      env: meta.envFile ? { ...process.env, ...loadEnvFile(meta.envFile) } : undefined,
     });
     out = r.stdout + r.stderr;
   } catch (e) {
@@ -4443,6 +4493,17 @@ function renderSocial(platform: string, parsed: any): string {
     }
     return lines.length ? lines.join("\n") : "（没有可读视频）";
   }
+  if (platform === "x") {
+    for (const t of Array.isArray(parsed) ? parsed : []) {
+      const author = String(t?.author ?? "").replace(/^@/, "");
+      const text = String(t?.text ?? "").trim().replace(/\s+/g, " ");
+      if (!text) continue;
+      const link = author && t?.id ? `https://x.com/${author}/status/${t.id}` : "";
+      const meta = [t?.time, t?.likes != null && `${t.likes} 赞`].filter(Boolean).join(" · ");
+      lines.push(`- [${text.slice(0, 120)}](${link})` + (meta ? ` — ${meta}` : ""));
+    }
+    return lines.length ? lines.join("\n") : "（没有可读推文）";
+  }
   return "```json\n" + JSON.stringify(parsed, null, 2).slice(0, 4000) + "\n```";
 }
 
@@ -4450,13 +4511,13 @@ const socialTool = defineTool({
   name: "d_reach_social",
   label: "d-reach 社交平台",
   description:
-    "B站 / 国内版 XHS 的登录态体检与内容搜索（B站用 bilibili 2.x，小红书用 xhs CLI）。" +
+    "B站 / 国内版 XHS / Twitter(X) 的登录态体检与内容搜索（bilibili 2.x / xhs / twitter CLI）。" +
     "不传 platform 只看状态；传 platform + query 才真的搜。" +
-    "Twitter/X 目前本机没装 CLI，返回缺失。",
+    "x 的登录态从 ~/.config/twitter-cli/env 读，失效时提示怎么刷新。",
   parameters: Type.Object({
     platform: Type.Optional(
-      Type.Union([Type.Literal("bili"), Type.Literal("xhs")], {
-        description: "不传 = 只体检；bili 是 B站，xhs 是小红书通道键",
+      Type.Union([Type.Literal("bili"), Type.Literal("xhs"), Type.Literal("x")], {
+        description: "不传 = 只体检；bili 是 B站，xhs 是小红书，x 是 Twitter/X",
       }),
     ),
     query: Type.Optional(
@@ -4476,7 +4537,7 @@ const socialTool = defineTool({
     }
     const platforms = params.platform
       ? [params.platform]
-      : (["bili", "xhs"] as SocialPlatform[]);
+      : (["bili", "xhs", "x"] as SocialPlatform[]);
     const searching = Boolean(params.query);
     // 只搜索时不必先体检：B站公开搜索免登录，XHS 的登录错误由 CLI 自己报，
     // 多跑一次 CLI 只为了拿一行状态是浪费。
@@ -4536,6 +4597,7 @@ const socialTool = defineTool({
           timeoutMs: 40_000,
           maxBuffer: 4 << 20,
           signal,
+          env: meta.envFile ? { ...process.env, ...loadEnvFile(meta.envFile) } : undefined,
         },
       );
       let rendered = stdout.trim();
