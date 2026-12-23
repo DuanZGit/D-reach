@@ -132,6 +132,13 @@
 - **代价**：带 key 与匿名**共享同一个 daily free quota**，带 key 只是让额度不按 IP 算（共享出口 IP 更稳）。Pro $3-5/1000 次。
 - **别用它做**：当通用搜索主力（中文用 `youcom` / `serper` / `tf`，英文用 `exa`）；它的价值在垂直专库。
 
+### `keenable` Keenable · 语义索引
+- **接口**：`POST https://api.keenable.ai/v1/search`，header `X-API-Key`；无 key 时 `POST /v1/search/public` + `X-Keenable-Title`。body：`query` / `mode`（`pro` 或 `realtime`）/ `max_results` / `snippet_max_length` / `published_after`（支持 `7d` 这种相对偏移）/ `exclude_domains`。响应 `results[].{title,url,snippet,published_at}`。
+- **擅长**：面向 AI 的语义检索，中英文都行，结果带发布日期；官方给每月 10 万次免费额度（约 $400），无 key 也有公共端点。
+- **不擅长**：`snippet` 常是带 markdown 表格/换行的片段，解析器会压成一行；只支持单站点 `site`，多站要用 `site:` 运算符。
+- **代价**：带 key 每月 10 万次免费，超额 $4/1,000 次（402 `insufficient_credits` 不重试）；无 key 按 IP 限速、不计费。不记 quota。
+- **别用它做**：把 `mode` 写成 `pro`/`realtime` 之外的值（400）。
+
 ### `fcs` Firecrawl v2 Search · 全文搜索
 - **接口**：`POST https://api.firecrawl.dev/v2/search`；默认请求 8 条结果，显式 `--n` 可调整（v2 上限 100），读取 `data.web`。
 - **擅长**：结果质量高 —— 实测同时命中 GitHub issue、官方文档、论文 PDF、Reddit 讨论。适合「要几篇靠谱长文」的场景。
@@ -203,7 +210,7 @@
 工具输出开头会写「**未命中已知场景**」，并列出通道菜单。这时：
 
 1. 看问题本质属于上面哪一行，用 `channels` 指定；
-2. 实在判断不了，`profile=base` 运行默认启用清单中的 base 路由（最多 22 条）；`deep` 最多运行 43 条注册路由；
+2. 实在判断不了，`profile=base` 运行默认启用清单中的 base 路由（最多 23 条）；`deep` 最多运行 44 条注册路由；
 3. 只有确认免费通道拿不到，才上 `serper` / `fcs` / `exa` 这些限额档。
 
 ## 五、已验证不可用（别再重复踩）

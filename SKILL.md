@@ -35,7 +35,7 @@ upstream:
 >
 > **L2 起必用 `bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]` 并发执行默认启用清单，再进追深 / 反证轮。**
 > 只打一路（哪怕第一路出了结果）就下结论 = 违规。默认清单保存在 `~/.agent-reach/fanout-defaults.json`；省略的通道不运行。
-> 未配置清单时最多运行 22 条 base 路由；`--deep` 可将注册路由扩展到 43 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
+> 未配置清单时最多运行 23 条 base 路由；`--deep` 可将注册路由扩展到 44 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
 > 国内版 XHS 使用可选的 `xhs` CLI；缺少 CLI 时标记未配置并跳过。站点登录态问题由 CLI 返回，不会自动登录。B站使用现有登录态。
 > 微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads 共 16 路走自研 `scripts/socialfree.py`（公开端点，无账号无 key；热榜直连公开接口，搜索类能直连就直连、其余走 anysearch 匿名索引的 site: 查询），不需要额外安装 CLI。
 > 千帆搜索已内置为 `scripts/qianfan_search.py`（5 个搜索 API + 每日免费配额调度，无需外部技能）。
@@ -56,7 +56,7 @@ upstream:
 > **query 去污染（做方案调研/选型时）**：第一轮 query 只写约束（硬件、平台、任务、时间、预算），禁止出现产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名）。产品名一进 query，通道只会返回那个产品的文章，等于自己把答案锁死。先扫出 ≥3 个候选并列进表，再深挖单个选手。实测（2026-11-30）：同一问题去掉产品名后，扫出了带产品名时两轮都零命中的 Windows 平台方案与笔记本硬件档位。
 1. **定档**：按「调研强度」判断本次是 L1 / L2 / L3，记住该档的**最小来源数与轮次**
 2. **铺开通道 = 一条命令**：`bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]`
-   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 22 条 base 路由。`--deep` 再加 deep 清单（最多 43 条总路由）。**别一条一条串行试** ——
+   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 23 条 base 路由。`--deep` 再加 deep 清单（最多 44 条总路由）。**别一条一条串行试** ——
    实测同一 query 3 路串行 2.95s vs 并行 1.30s：铺开耗时 ≈ 最慢那一路，与路数基本无关。
    L1 点查可只跑两路互证：`fanout.sh "<query>" --on hn,<最相关一路>`
    `--on` 临时设置本轮白名单，不修改默认清单。
@@ -123,9 +123,9 @@ Exa 立刻命中官方 wiki 和真实 issue）——长尾限定词交给 LangSe
 术语、竞品名**回灌成第二轮 query（`fanout.sh "<回灌词> 原理/对比/评测" --deep`），
 再单独跑一轮反证。首轮与追深轮的来源**不合并计数**（要的是互相印证，不是凑数）。
 
-**免费优先**：`fanout-defaults.json` 显式列出默认启用的 base 路由；没有配置文件时最多运行 22 条 base 路由。
+**免费优先**：`fanout-defaults.json` 显式列出默认启用的 base 路由；没有配置文件时最多运行 23 条 base 路由。
 XHS、知乎、千帆等路线是否运行由清单决定；缺少 xhs CLI 或 `BAIDU_API_KEY` 时显示未配置并跳过。
-`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 43 条。
+`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 44 条。
 **L3 无条件铺**（实测月余量 >96%，不用省着），L2 视首轮缺口补铺。
 
 ## 收尾自查（交付前逐条过）
@@ -168,6 +168,7 @@ $环境变量 → ~/.config/agents/env（用户级集中 env）→ <技能目录
 | Brave Search（fanout 已接，base 档） | `BRAVE_API_KEY` | api-dashboard.search.brave.com/app/keys（每月 $5 免费 credits = 1,000 次；$5/1,000 requests，50 qps） |
 | You.com（fanout 已接，按需/专项通道） | `YOU_API_KEY` | you.com/platform（免费档 100 次/天走免 Key MCP；有 key 走官方 REST 且受 `gate youcom` 日限额管控，**$5/1,000 次**，p50 约 0.4s） |
 | ~~腾讯元宝搜索 WSA~~ | 已弃用（2026-11-22 移除，按量计费且从未配 key） | — |
+| Keenable（fanout 已接，base 档） | `KEENABLE_API_KEY` | keenable.ai（Google 登录即领，每月 10 万次免费；无 key 时 fanout 走 `/v1/search/public` 公共端点） |
 
 > **You.com 必须优先走官方 REST**：免 Key MCP（`?profile=free`）实测握手三步各要 40 秒以上、英文查询 100% 超时；配了 `YOU_API_KEY` 时 `f_youcom` 直接打 `GET https://api.you.com/v1/search`（2 秒回），MCP 只在无 key 时作兜底。按次计费，单价记在 `quota.py:UNIT_PRICE_USD`，`quota.py budget` 会折算成美元并在超过 `SPEND_WARN_USD`（默认 $20/月）时提醒。You.com 没有公开的余额查询接口，余额只能看控制台。
 
@@ -213,7 +214,7 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 
 **中英双查（2026-12-04 起，每一档都生效）**：插件每轮先让模型把 query 改写成「中文一版 + 英文一版」检索词
 （调用方传了 `zh`/`en` 就直接用，省一次模型调用；改写失败则缺的那版退回原句）。两版不同时：
-- 通用网页通道（`tf parallel youcom anysearch tavily serper brave fcs exa langsearch`）中英各打一次，限额通道额度按两次扣；
+- 通用网页通道（`tf parallel youcom anysearch keenable tavily serper brave fcs exa langsearch`）中英各打一次，限额通道额度按两次扣；
   例外：`youcom` 配了付费 key（按次计费）时只打一版、不做中英双查。
 - 社区/垂直站只喂本站语言：千帆、知乎、掘金、SegmentFault、小红书、B站、微博、抖音、快手、公众号、视频号、维基用中文；StackExchange、HN、GitHub、
   OpenAlex、Crossref、Firecrawl 开发者/论文索引、YouTube、Reddit、X、TikTok、LinkedIn、Instagram、Facebook、Threads 用英文。不再因为「原句是中文」就跳过英文站；
@@ -221,7 +222,7 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
   单边失败会额外记一次 `degraded` 连败，连续 3 轮单边失败就进退避阶梯（不让一侧持续坏掉被另一侧的成功掩盖）。
 
 > 判档不在 fanout.sh 里做。`auto` 的做法照搬 Google AI Mode / ChatGPT / Perplexity：模型只写检索词，
-> 搜索后端固定 —— 纯免费底座 `tf + parallel + anysearch + tavily` 每轮都跑（中英各一遍），
+> 搜索后端固定 —— 纯免费底座 `tf + parallel + anysearch + keenable + tavily` 每轮都跑（中英各一遍），
 > 模型在同一次调用里再补 0-3 个专项/按需通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
 > qianfan,zhihuall / langsearch / serper / youcom / 点名平台时的 weibo,douyin,youtube 等 16 路社媒）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
 > XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。

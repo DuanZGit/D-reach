@@ -34,9 +34,10 @@ const LIMITS: [(&str, Option<i64>, Option<i64>); 11] = [
     ("twitter", None, Some(100)),
 ];
 
-const FREE_CHANNELS: [&str; 12] = [
+const FREE_CHANNELS: [&str; 13] = [
     "Firecrawl Developer Index",
     "TinyFish search/fetch",
+    "Keenable 搜索",
     "StackExchange",
     "HN Algolia",
     "OpenAlex",

@@ -116,6 +116,11 @@ CHANNELS = {
         cost="免费", caps=("综合",),
         hosts=("api.anysearch.com",), live=True,
         note="1000 次/天；带 key 不按 IP"),
+    "keenable": dict(
+        optional_keys=("KEENABLE_API_KEY",),
+        cost="免费", caps=("综合",),
+        hosts=("api.keenable.ai",), live=True,
+        note="每月 10 万次免费（带 key）；无 key 走公共端点"),
     "fcs": dict(
         required_keys=("FIRECRAWL_API_KEY",), quota="firecrawl",
         cost="限额", caps=("综合",),

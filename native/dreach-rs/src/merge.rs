@@ -1455,6 +1455,57 @@ fn r_anysearch(ctx: &mut Mctx) -> Res {
     Res::Rows(ctx.rowify(rows))
 }
 
+fn r_keenable(ctx: &mut Mctx) -> Res {
+    let d = match ctx.load_json("keenable.json") {
+        Some(d) => d,
+        None => return Res::None,
+    };
+    if let Some(err) = jget(&d, "error") {
+        if py_truthy(err) {
+            let msg = match err {
+                Value::Object(_) => jget(err, "code").map(py_str).unwrap_or_default(),
+                _ => py_str(err),
+            };
+            let msg = if msg.is_empty() { "keenable error".to_string() } else { msg };
+            return Res::Err(chars_take(&msg, 160));
+        }
+    }
+    let items = match jget(&d, "results") {
+        Some(Value::Array(a)) => a.clone(),
+        _ => {
+            let pairs = walk_generic(ctx, &d);
+            return Res::Rows(ctx.rowify(pairs));
+        }
+    };
+    let mut rows: Vec<(Value, Value, Value)> = Vec::new();
+    for it in &items {
+        if !matches!(it, Value::Object(_)) {
+            continue;
+        }
+        let snip_raw = jget(it, "snippet").map(py_str).unwrap_or_default();
+        let mut snip = snip_raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        snip = snip.replace("|", " ");
+        snip = snip
+            .split_whitespace()
+            .map(|w| if w.chars().all(|c| c == '-') && w.len() > 1 { "" } else { w })
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if let Some(pa) = jget(it, "published_at") {
+            if py_truthy(pa) {
+                let head: String = py_str(pa).chars().take(10).collect();
+                snip = format!("[{}] {}", head, snip);
+            }
+        }
+        rows.push((
+            jget(it, "title").cloned().unwrap_or_else(|| s_val("")),
+            jget(it, "url").cloned().unwrap_or_else(|| s_val("")),
+            s_val(&trunc_str(&snip, 140)),
+        ));
+    }
+    Res::Rows(ctx.rowify(rows))
+}
+
 fn zhihu_rows(ctx: &mut Mctx, fname: &str) -> Res {
     let d = match ctx.load_json(fname) {
         Some(d) => d,
@@ -1795,6 +1846,7 @@ fn parse_channel(ctx: &mut Mctx, key: &str) -> Res {
         "parallel" => r_parallel(ctx),
         "youcom" => r_youcom(ctx),
         "anysearch" => r_anysearch(ctx),
+        "keenable" => r_keenable(ctx),
         "fcs" => r_fcs(ctx),
         "wiki" => r_wiki(ctx),
         "xhs" => r_xhs(ctx),
@@ -1839,6 +1891,7 @@ pub static SECTIONS: &[Section] = &[
     Section { key: "parallel", name: "Parallel MCP（无 key，excerpts + 日期）", note: "免费无 key；匿名限流，不记账", deep_only: false },
     Section { key: "youcom", name: "You.com 免 key MCP（100 次/天，0.4s）", note: "免 key 无账号；每天 100 次", deep_only: false },
     Section { key: "anysearch", name: "AnySearch（1000 次/天，20+ 垂直域）", note: "带 key 额度不按 IP；每天 1000 次", deep_only: false },
+    Section { key: "keenable", name: "Keenable（语义索引，每月 10 万次免费）", note: "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", deep_only: false },
     Section { key: "fcs", name: "Firecrawl v2 Search（全文搜索，质量高）", note: "消耗 firecrawl credits，已 quota.py use", deep_only: false },
     Section { key: "wiki", name: "Wikipedia（概念/人物/地名）", note: "完全免费无限量", deep_only: false },
     Section { key: "xhs", name: "国内版小红书（真实体验/种草/避坑）", note: "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", deep_only: false },
@@ -2370,7 +2423,7 @@ fn native_lang(key: &str, enq: &str, zhq: &str, q: &str) -> String {
 fn ch_w(key: &str) -> f64 {
     match key {
         "serper" | "tavily" | "fcs" | "fcdev" | "tf" | "exa" | "qianfan" | "fcres"
-        | "anysearch" | "brave" => 1.0,
+        | "anysearch" | "keenable" | "brave" => 1.0,
         "langsearch" | "parallel" | "youcom" | "zhihuall" => 0.9,
         "oalex" | "crossref" | "se" | "zhihu" => 0.8,
         "hn" => 0.7,

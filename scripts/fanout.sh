@@ -85,7 +85,7 @@ has_cjk() {
   case "$1" in *[$'\xe4'-$'\xe9']*) return 0 ;; esac
   return 1
 }
-BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch fcs wiki xhs bili"
+BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch keenable fcs wiki xhs bili"
 DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot"
 KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 
@@ -255,7 +255,7 @@ fi
 # ENCJK 在启动期的 python prelude 里已算好，这里不再另起进程。
 # 双语：中英两版检索词不同 → 通用网页通道各查一遍（结果合并时标「中/英」）
 DUAL=0; [ "$ZHQ" != "$ENQ" ] && DUAL=1
-BILINGUAL=" tf serper tavily parallel youcom anysearch fcs brave exa langsearch "
+BILINGUAL=" tf serper tavily parallel youcom anysearch keenable fcs brave exa langsearch "
 # You.com 配了付费 key 时按次计费（$5/1K）→ 只打一版，不做中英双查，避免一轮扣两次。
 # 只有本轮真的会跑到 youcom 时才探 key，不给其他检索白加一次 load_key。
 if [ "$DUAL" = "1" ]; then
@@ -755,6 +755,31 @@ f_anysearch() {   # AnySearch：1000 次/天免费，20+ 垂直领域（法律/�
       -d "$_abody" -o "$TMP/anysearch.json" -w '%{http_code}' > "$TMP/anysearch.http" 2>/dev/null
   fi
 }
+f_keenable() {   # Keenable：自有语义索引；有 key 走 /v1/search（每月 10 万次免费），无 key 走 /v1/search/public
+  _kk=$(sh "$DIR/load_key.sh" KEENABLE_API_KEY https://keenable.ai 2>/dev/null) || _kk=""
+  _klim=8; [ "$N_SET" = "1" ] && _klim="$N"
+  [ "$_klim" -lt 1 ] && _klim=1; [ "$_klim" -gt 10 ] && _klim=10
+  _kpa=""
+  case "$RECENCY" in
+    day) _kpa="1d" ;; week) _kpa="7d" ;; month) _kpa="30d" ;; year) _kpa="1y" ;;
+  esac
+  _kbody=$( _b="{\"query\":\"$(json_esc "$ENQ")\",\"mode\":\"pro\",\"max_results\":$_klim,\"snippet_max_length\":300"
+    [ -n "$_kpa" ] && _b="$_b,\"published_after\":\"$_kpa\""
+    [ -n "$D_REACH_EXC_JSON" ] && [ "$D_REACH_EXC_JSON" != "[]" ] && _b="$_b,\"exclude_domains\":$D_REACH_EXC_JSON"
+    printf '%s}' "$_b" )
+  if [ -n "$_kk" ]; then
+    curl -s --max-time 20 -X POST "https://api.keenable.ai/v1/search" \
+      -H "X-API-Key: $_kk" -H 'Content-Type: application/json' -d "$_kbody" \
+      -o "$TMP/keenable.json" -w '%{http_code}' > "$TMP/keenable.http" 2>/dev/null
+  else
+    curl -s --max-time 20 -X POST "https://api.keenable.ai/v1/search/public" \
+      -H 'X-Keenable-Title: d-reach' -H 'Content-Type: application/json' -d "$_kbody" \
+      -o "$TMP/keenable.json" -w '%{http_code}' > "$TMP/keenable.http" 2>/dev/null
+  fi
+  # 402 insufficient_credits = 余额不足，不重试，按凭据类挂起
+  [ "$(cat "$TMP/keenable.http" 2>/dev/null)" = "402" ] && echo "auth" > "$TMP/keenable.cls"
+  return 0
+}
 f_zhihu() {   # 知乎开放平台站内搜索：需 ZHIHU_SEARCH_API_KEY（官方 API，非爬虫）
   # 返回标题/摘要/赞同数/评论数；免费额度按开放平台控制台发放规则。
   _zk=$(sh "$DIR/load_key.sh" ZHIHU_SEARCH_API_KEY https://developer.zhihu.com 2>/dev/null) || { echo "key" > "$TMP/skip.zhihu"; return 1; }
@@ -963,7 +988,7 @@ launch() {   # $1 = 函数名；失败不拖垮整体
 [ -n "${D_REACH_T0:-}" ] || D_REACH_T0=${EPOCHSECONDS:-$(date +%s)}
 export D_REACH_T0
 if [ -n "$_T_START" ]; then _now_ms; _timing startup $((_NOW - _T_START)); fi
-for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_brave f_xhs f_bili; do launch "$fn"; done
+for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_keenable f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
   for fn in f_langsearch f_exa f_fcres f_weibo f_douyin f_kuaishou f_wechat f_wchannels f_youtube f_reddit f_x f_tiktok f_linkedin f_instagram f_facebook f_threads f_weibohot f_douyinhot f_kuaishouhot; do launch "$fn"; done
@@ -1490,6 +1515,30 @@ def r_anysearch():
                      trunc(body or it.get("snippet") or "", 120)))
     return rowify(rows)
 
+def r_keenable():
+    d = load_json("keenable.json")
+    if d is None:
+        return None
+    if isinstance(d, dict) and d.get("error"):
+        err = d.get("error")
+        msg = err.get("code") if isinstance(err, dict) else str(err)
+        return ("ERR", trunc(str(msg or "keenable error"), 160))
+    items = d.get("results") if isinstance(d, dict) else None
+    if not isinstance(items, list):
+        return rowify(walk_generic(d))
+    rows = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        pub = str(it.get("published_at") or "")[:10]
+        snip = re.sub(r"\s+", " ", str(it.get("snippet") or "")).strip()
+        snip = re.sub(r"[|\-]{2,}", " ", snip)
+        snip = re.sub(r"\s+", " ", snip).strip()
+        if pub:
+            snip = f"[{pub}] {snip}"
+        rows.append((it.get("title") or "", it.get("url") or "", trunc(snip, 140)))
+    return rowify(rows)
+
 def _zhihu_rows(fname):
     """知乎开放平台 zhihu_search / global_search 共用：Data.Items[] 同构。"""
     d = load_json(fname)
@@ -1653,6 +1702,7 @@ SECTIONS = [
     ("parallel", "Parallel MCP（无 key，excerpts + 日期）", "免费无 key；匿名限流，不记账", r_parallel, False),
     ("youcom",   "You.com 免 key MCP（100 次/天，0.4s）", "免 key 无账号；每天 100 次", r_youcom, False),
     ("anysearch","AnySearch（1000 次/天，20+ 垂直域）", "带 key 额度不按 IP；每天 1000 次", r_anysearch, False),
+    ("keenable", "Keenable（语义索引，每月 10 万次免费）", "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", r_keenable, False),
     ("fcs",     "Firecrawl v2 Search（全文搜索，质量高）", "消耗 firecrawl credits，已 quota.py use", r_fcs, False),
     ("wiki",    "Wikipedia（概念/人物/地名）", "完全免费无限量", r_wiki, False),
     ("xhs",      "国内版小红书（真实体验/种草/避坑）", "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", r_xhs, False),
@@ -1875,7 +1925,7 @@ MERGE_ROWS = []     # (key, name, title, url, snippet, rank)
 CH_W = {            # 通道权重：直接给正文的源比只给标题的高
     "serper": 1.0, "tavily": 1.0, "fcs": 1.0, "fcdev": 1.0, "tf": 1.0,
     "exa": 1.0, "qianfan": 1.0, "fcres": 1.0,
-    "langsearch": 0.9, "parallel": 0.9, "youcom": 0.9, "anysearch": 1.0,
+    "langsearch": 0.9, "parallel": 0.9, "youcom": 0.9, "anysearch": 1.0, "keenable": 1.0,
     "oalex": 0.8, "crossref": 0.8, "se": 0.8,
     "hn": 0.7,
     "jj": 0.6, "wiki": 0.6, "segfault": 0.6, "zhihu": 0.8, "zhihuall": 0.9, "zhihuhot": 0.4,

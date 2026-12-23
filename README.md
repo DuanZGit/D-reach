@@ -4,7 +4,7 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/DuanZGit/D-reach/master/docs/covers/d-reach.png" alt="d-reach cover" width="880"></p>
 
-<p align="center"><strong>One question, <code><!-- AUTO:channels -->43<!-- /AUTO:channels --></code> channels at once</strong><br><sub>Bilingual query rewriting · cross-source dedupe · quota accounting · SSRF guard · 15-minute cache</sub></p>
+<p align="center"><strong>One question, <code><!-- AUTO:channels -->44<!-- /AUTO:channels --></code> channels at once</strong><br><sub>Bilingual query rewriting · cross-source dedupe · quota accounting · SSRF guard · 15-minute cache</sub></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@duanz/pi-d-reach"><img src="https://img.shields.io/npm/v/@duanz%2Fpi-d-reach.svg?style=flat-square" alt="npm"></a>
@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>Currently <code><!-- AUTO:version -->1.0.9<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-20<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
+<p align="center"><sub>Currently <code><!-- AUTO:version -->1.0.9<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-23<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
 
 ---
 
@@ -78,10 +78,10 @@ The free tiers come first, paid ones last, and failures are classified
 | --- | --- | --- |
 | `auto` (default) | 4-route base plus 0–3 specialist channels | Almost always |
 | `quick` | Fixed three routes: `qianfan + fcdev + tf` | Known-broad query, want speed |
-| `base` | Base routes in the allowlist (22 total) | Research, cross-verification |
-| `deep` | Base plus deep routes (43 total) | Deep dives, primary sources, papers |
+| `base` | Base routes in the allowlist (23 total) | Research, cross-verification |
+| `deep` | Base plus deep routes (44 total) | Deep dives, primary sources, papers |
 
-How `auto` works: a fixed base of `tf + parallel + anysearch + tavily` runs once in Chinese and
+How `auto` works: a fixed base of `tf + parallel + anysearch + keenable + tavily` runs once in Chinese and
 once in English, then the model adds 0–3 specialist channels (repo → `gh`; papers →
 `oalex/crossref/fcres`; hands-on reviews → `xhs/bili/zhihu`; errors → `se/fcdev`; concepts →
 `wiki`; local life → `serper/fcs`). If the model cannot decide, a regex fallback applies in the
@@ -93,7 +93,7 @@ editing config, not scripts.
 
 ## Channels
 
-<!-- AUTO:channels -->43<!-- /AUTO:channels --> channels in four groups. Per-channel strengths and
+<!-- AUTO:channels -->44<!-- /AUTO:channels --> channels in four groups. Per-channel strengths and
 weaknesses are documented in [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md).
 
 | Group | Channels |

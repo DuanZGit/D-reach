@@ -54,7 +54,7 @@ LIMITS = {
 # 不限量、不记账的免 Key 通道（写在这里只为 budget 里提醒，别去 use 它们）
 # 2026-10-26 校正：剔除已投毒的 cn.bing、搜索已退役的 V2EX、已退役的博客园，
 # 补上一直在用却没列进来的 Firecrawl Developer Index 与 TinyFish（$0/次）。
-FREE_CHANNELS = ("Firecrawl Developer Index", "TinyFish search/fetch", "StackExchange",
+FREE_CHANNELS = ("Firecrawl Developer Index", "TinyFish search/fetch", "Keenable 搜索", "StackExchange",
                  "HN Algolia", "OpenAlex", "Crossref", "掘金", "SegmentFault",
                  "36氪/InfoQ/澎湃/界面", "豆瓣", "gh CLI", "DeepWiki")
 

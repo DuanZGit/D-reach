@@ -211,6 +211,7 @@ const CHANNEL_MENU: [string, string][] = [
   ["bili", "B站 — 视频实测、教程、评测"],
   ["youcom", "通用快搜（按需；配 YOU_API_KEY 走官方付费 REST / 无 key 兜底 MCP）"],
   ["anysearch", "垂直专库（法律/医疗/金融）"],
+  ["keenable", "Keenable 语义索引（每月 10 万次免费，无 key 走公共端点）"],
   ["weibo", "微博 — 公开搜索/主页（deep 档，自研免费层）"],
   ["douyin", "抖音 — 热榜/公开页（deep 档，自研免费层）"],
   ["kuaishou", "快手 — 精选/发现流（deep 档，自研免费层）"],
@@ -329,7 +330,7 @@ const INTENT_MODEL = process.env.D_REACH_INTENT_MODEL || "";
 // 业内做法（Google AI Mode 的 query fan-out、ChatGPT/Claude 的 query rewrite、
 // Perplexity 的多子查询、SearXNG 的分类引擎组）都是「模型写检索词，后端固定」，
 // 模型不负责挑通用搜索引擎；所以这里底座写死，模型只补 0-3 个专项通道。
-const AUTO_BASE = ["tf", "parallel", "anysearch", "tavily"];
+const AUTO_BASE = ["tf", "parallel", "anysearch", "keenable", "tavily"];
 
 // 专项通道：站内/垂直库，只在问题需要时由模型挑；通用网页通道已在底座里，不进菜单
 const SPECIAL_MENU = CHANNEL_MENU.filter(([k]) => !AUTO_BASE.includes(k));
@@ -3615,10 +3616,10 @@ const searchTool = defineTool({
   label: "d-reach 检索",
   description:
     "中英双语多通道并发检索：每轮都会先把 query 改写成中文、英文两版检索词（也可用 zh/en 参数直接给），" +
-    "通用网页通道（tf/parallel/youcom/anysearch/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
+    "通用网页通道（tf/parallel/youcom/anysearch/keenable/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
-    "profile=auto（默认）= 固定底座 tf+parallel+anysearch+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
+    "profile=auto（默认）= 固定底座 tf+parallel+anysearch+keenable+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
     "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu,zhihuall,zhihuhot,zhida 口碑 / 微博/抖音/快手/YouTube/Reddit/X/TikTok 等平台通道 / wiki / qianfan / langsearch / serper / youcom 按需快搜）。" +
     "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
@@ -3810,7 +3811,7 @@ const searchTool = defineTool({
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +
         "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(按需/有key付费REST/无key兜底MCP) / " +
-        "anysearch 垂直专库 / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
+        "anysearch 垂直专库 / keenable 语义索引 / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
         "weibo,douyin,kuaishou 微博抖音快手 / wechat,wchannels 公众号视频号 / " +
         "youtube,reddit,x,tiktok,linkedin,instagram,facebook,threads 海外平台 / weibohot,douyinhot,kuaishouhot 热榜";
       const head =
