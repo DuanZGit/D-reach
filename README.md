@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>Currently <code><!-- AUTO:version -->1.1.1<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-23<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
+<p align="center"><sub>Currently <code><!-- AUTO:version -->1.1.2<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-24<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
 
 ---
 
@@ -62,7 +62,7 @@ Installed as a pi extension, no need to read SKILL.md first:
 | `d_reach` | Concurrent search, cross-source dedupe | `query`, `profile`(auto/quick/base/deep), `channels`, `detail` |
 | `d_reach_fetch` | Fetch one URL through an 11-tier fallback | `url`, `max_chars`, `find` (search stored full text), `id` (paging) |
 | `d_reach_quota` | Quota and channel health | `refresh=true` also runs official calibration |
-| `d_reach_social` | Bilibili / Xiaohongshu / Twitter(X) login state and search | `platform`, `query` |
+| `d_reach_social` | Bilibili / Xiaohongshu / Twitter(X) login state, search, and fxtwitter post/article fetch | `platform`, `query` |
 | `d_reach_decide` | Typed verdicts grounded in web evidence | `state`, `questions`(choice/score/noul) |
 
 `d_reach_fetch` fallback chain: WeChat direct → cookie injection → curl → local Playwright →

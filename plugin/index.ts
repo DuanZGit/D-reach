@@ -4532,6 +4532,112 @@ const SOCIAL_LABEL: Record<SocialPlatform, string> = {
   x: "X (Twitter)",
 };
 
+// ---------------------------------------------------------------- fxtwitter（X 单条/串文/长文）
+// 为什么另开一条：twitter-cli 要 cookie，而且搜不到 X Article 正文；
+// fxtwitter 的 /2/status 与 /2/thread 免登录、直接带全文（article.content.blocks）。
+// 2026-12-24 实测：单条/串文稳定 200；搜索类接口全 503、profile 时间线间歇 500/404，别往这里接。
+const FX_API = "https://api.fxtwitter.com";
+const FX_UA = "d-reach/1.1 (+https://github.com/agegr/d-reach)";
+const FX_MAX_CHARS = 30_000;
+
+/** 从 X 帖子链接或纯数字 ID 里取帖子 ID；不是帖子返回 null。 */
+function parseXStatusId(input: string): string | null {
+  const s = input.trim();
+  if (/^\d{2,20}$/.test(s)) return s;
+  const m = s.match(
+    /^(?:https?:\/\/)?(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/[^/\s]+\/status(?:es)?\/(\d{2,20})/i,
+  );
+  return m ? m[1] : null;
+}
+
+/** 请求 fxtwitter；5xx 重试一次，4xx 直接失败（明确的「没有」）。 */
+async function fxGet(path: string, signal?: AbortSignal): Promise<any> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchTextWithTimeout(
+        `${FX_API}${path}`,
+        { headers: { "User-Agent": FX_UA, Accept: "application/json" } },
+        20_000,
+        signal,
+      );
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(res.text);
+      } catch {
+        /* 非 JSON 响应按失败处理 */
+      }
+      if (res.status >= 200 && res.status < 300 && parsed?.code === 200) return parsed;
+      lastErr = new Error(`fxtwitter ${res.status}：${parsed?.message ?? res.text.slice(0, 80)}`);
+      if (res.status >= 400 && res.status < 500) break;
+    } catch (e) {
+      if (isAborted(e, signal)) throw e;
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("fxtwitter 请求失败");
+}
+
+/** 把 X Article 的 blocks 拼回正文（含列表编号）。 */
+function fxArticleText(article: any): string {
+  const blocks = article?.content?.blocks;
+  if (!Array.isArray(blocks) || !blocks.length) return String(article?.preview_text ?? "");
+  const out: string[] = [];
+  let ordered = 0;
+  for (const b of blocks) {
+    const t = String(b?.text ?? "").trim();
+    if (!t) continue;
+    if (b?.type === "unordered-list-item") out.push(`- ${t}`);
+    else if (b?.type === "ordered-list-item") out.push(`${++ordered}. ${t}`);
+    else {
+      ordered = 0;
+      out.push(t);
+    }
+  }
+  return out.join("\n\n");
+}
+
+/** fxtwitter 的 created_at 是 "Fri Dec 19 20:45:52 +0000 2025" 这类格式，统一成 YYYY-MM-DD。 */
+function fxDate(raw: unknown): string {
+  const t = Date.parse(String(raw));
+  return Number.isNaN(t) ? String(raw).slice(0, 10) : new Date(t).toISOString().slice(0, 10);
+}
+
+/** 单条帖子（或串文里的一条）渲染成可读文本。 */
+function renderFxPost(s: any, index?: number): string {
+  const author = s?.author ?? {};
+  const handle = String(author.screen_name ?? "").replace(/^@/, "");
+  const name = String(author.name ?? "").trim();
+  const head = [
+    index ? `${index}. ` : "",
+    name || handle,
+    handle ? `(@${handle})` : "",
+    s?.created_at ? ` · ${fxDate(s.created_at)}` : "",
+  ].join("");
+  const body: string[] = [];
+  if (s?.article) {
+    body.push(`《${s.article.title ?? "长文"}》`);
+    body.push(fxArticleText(s.article));
+  } else {
+    const text = String(s?.text ?? "").trim();
+    if (text) body.push(text);
+  }
+  const stats = [
+    s?.likes != null && `${s.likes} 赞`,
+    s?.replies != null && `${s.replies} 回复`,
+    s?.reposts != null && `${s.reposts} 转发`,
+    s?.bookmarks != null && `${s.bookmarks} 收藏`,
+    s?.views != null && `${s.views} 浏览`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const link = s?.url ?? (handle && s?.id ? `https://x.com/${handle}/status/${s.id}` : "");
+  return [head, ...body, stats ? `—— ${stats}` : "", link ? `链接：${link}` : ""]
+    .filter(Boolean)
+    .join("\n");
+}
+
 async function probeSocial(p: SocialPlatform, signal?: AbortSignal) {
   if (signal?.aborted) throw abortedError();
   const meta = SOCIAL[p];
@@ -4650,7 +4756,8 @@ const socialTool = defineTool({
   description:
     "B站 / 国内版 XHS / Twitter(X) 的登录态体检与内容搜索（bilibili 2.x / xhs / twitter CLI）。" +
     "不传 platform 只看状态；传 platform + query 才真的搜。" +
-    "x 的登录态从 ~/.config/twitter-cli/env 读，失效时提示怎么刷新。",
+    "x 的登录态从 ~/.config/twitter-cli/env 读，失效时提示怎么刷新。" +
+    "x 的帖子链接/纯数字 ID 会走 fxtwitter 免登录抓正文（含串文与 X Article 全文），关键词才走 twitter-cli 搜索。",
   parameters: Type.Object({
     platform: Type.Optional(
       Type.Union([Type.Literal("bili"), Type.Literal("xhs"), Type.Literal("x")], {
@@ -4705,6 +4812,9 @@ const socialTool = defineTool({
       ) {
         lines.push(`  修复：${meta.hint}`);
       }
+      if (pr.platform === "x") {
+        lines.push("  X 单条帖子/长文：query 传 x.com/.../status/ID 走 fxtwitter，免登录，不依赖上面的登录态");
+      }
     }
 
     if (!params.query) {
@@ -4719,6 +4829,55 @@ const socialTool = defineTool({
         content: [{ type: "text", text: lines.join("\n") }],
         details: { probes },
       };
+    }
+
+    // X 帖子链接/纯数字 ID：走 fxtwitter 免登录抓正文（含串文/长文），不碰 twitter-cli 登录态。
+    const xId = parseXStatusId(params.query);
+    if (xId && (!params.platform || params.platform === "x")) {
+      try {
+        const parsed = await fxGet(`/2/thread/${xId}`, signal);
+        const thread =
+          Array.isArray(parsed.thread) && parsed.thread.length > 1
+            ? parsed.thread
+            : [parsed.status];
+        const rendered = thread
+          .map((p: any, i: number) =>
+            renderFxPost(p, thread.length > 1 ? i + 1 : undefined),
+          )
+          .join("\n\n");
+        const clipped =
+          rendered.length > FX_MAX_CHARS
+            ? `${rendered.slice(0, FX_MAX_CHARS)}\n…（已截断，原文 ${rendered.length} 字）`
+            : rendered;
+        const kind = thread.length > 1 ? `串文 ${thread.length} 条` : parsed.status?.article ? "长文" : "帖子";
+        return {
+          content: [
+            {
+              type: "text",
+              text: `[X (Twitter)] ${kind} ${xId}（fxtwitter 免登录）\n\n${clipped}`,
+            },
+          ],
+          details: { platform: "x", query: params.query, id: xId, source: "fxtwitter", posts: thread.length },
+        };
+      } catch (e) {
+        if (isAborted(e, signal)) {
+          return {
+            content: [{ type: "text", text: "已中止" }],
+            details: { aborted: true },
+          };
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                `[X (Twitter)] 抓取帖子 ${xId} 失败：${e instanceof Error ? e.message.slice(0, 200) : "未知"}。` +
+                `\n可改用 d_reach_fetch 抓原链接重试。`,
+            },
+          ],
+          isError: true,
+        };
+      }
     }
 
     // 不指定 platform 也能直接搜：默认 B站（公开搜索免登录）；要小红书请显式给 platform=xhs。

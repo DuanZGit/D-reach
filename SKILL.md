@@ -23,7 +23,7 @@ upstream:
 > `d_reach`（检索，auto/quick/base/deep 四档；实际请求数受默认启用清单影响）、
 > `d_reach_fetch`（抓 URL，十一档自动降级：微信直连 → cookie 注入 → curl → **Lightpanda 本地渲染** → **Playwright 本地渲染** →
 > TinyFish → Parallel fetch → Jina → markdown.new → BrightData → archive.today）、
-> `d_reach_quota`（额度+健康）、`d_reach_social`（B站/国内版 XHS/Twitter(X) 登录态体检与搜索）、`d_reach_decide`（基于网页证据的类型化判断）。**装了插件时优先用工具，不必读本文件**；没装就用下面的命令。
+> `d_reach_quota`（额度+健康）、`d_reach_social`（B站/国内版 XHS/Twitter(X) 登录态体检与搜索；X 帖子链接/ID 走 fxtwitter 免登录抓正文与长文）、`d_reach_decide`（基于网页证据的类型化判断）。**装了插件时优先用工具，不必读本文件**；没装就用下面的命令。
 >
 > **路径约定**：本文件里 `$SKILLS` = 技能根目录。执行前先解析：
 > `SKILLS="$HOME/.agents/skills"; [ -d "$SKILLS" ] || SKILLS=/var/minis/skills`
@@ -315,7 +315,7 @@ TinyFish（tinyfish.ai）在本机有**两层入口，按场景选，不要混�
 | 仓库语义问答 | DeepWiki `ask_wiki_question` ✅免 | gh CLI 读源码 | —（连不上先重试：pi 的 MCP 有 ~15s 失败退避） |
 | B站 | bili CLI（需登录态） | TinyFish `run_web_automation` | — |
 | 国内版 XHS | `xhs search`（需 CLI 和登录态；fanout 默认启用） | TinyFish `run_web_automation` | 笔记和评论读取见 `extensions/d-reach-xhs/SKILL.md` |
-| Twitter/X | twitter-cli（需登录态，本机 `twitter` 是 npm 同名假货） | TinyFish `run_web_automation` | — |
+| Twitter/X | **fxtwitter** `/2/status` `/2/thread` ✅免（单条/串文/X Article 全文） | twitter-cli（需登录态，关键词搜索；本机 `twitter` 是 npm 同名假货） | — |
 | 微信公众号 | weixin.sogou.com ✅免（列表页 JS 拼装，拿不到标题就换 TinyFish fetch） | Exa 限域 + BrightData ⏱ | — |
 | A股公告 | 巨潮 cninfo ✅免 | gushen（雪球） | 东方财富（需手打站内搜索） |
 | 股票行情 | gushen 技能（雪球） | 百度千帆 | — |
