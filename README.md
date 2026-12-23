@@ -76,16 +76,18 @@ The free tiers come first, paid ones last, and failures are classified
 
 | Tier | Behavior | When |
 | --- | --- | --- |
-| `auto` (default) | 4-route base plus 0–3 specialist channels | Almost always |
+| `auto` (default) | Health-ranked base (≤5) plus 0–2 model-picked categories | Almost always |
 | `quick` | Fixed three routes: `qianfan + fcdev + tf` | Known-broad query, want speed |
 | `base` | Base routes in the allowlist (23 total) | Research, cross-verification |
 | `deep` | Base plus deep routes (44 total) | Deep dives, primary sources, papers |
 
-How `auto` works: a fixed base of `tf + parallel + anysearch + keenable + tavily` runs once in Chinese and
-once in English, then the model adds 0–3 specialist channels (repo → `gh`; papers →
-`oalex/crossref/fcres`; hands-on reviews → `xhs/bili/zhihu`; errors → `se/fcdev`; concepts →
-`wiki`; local life → `serper/fcs`). If the model cannot decide, a regex fallback applies in the
-order repo → academic → reviews → local → comparison → recency → docs → concept → debugging.
+How `auto` works (SearXNG-style category → engine groups): the base is picked each round from the free pool
+`tf + anysearch + keenable + qianfan + parallel + tavily` by recent 60-round success rate (suspended or
+< 0.5 success-rate channels drop out), up to 5 routes, queried in Chinese and English. The model picks 0–2
+categories (`tech` / `academic` / `community` / `news` / `social` / `reference`) which expand into concrete
+channels (≤4 per category, ≤6 total). If the model cannot decide, a regex fallback applies in the
+order repo → academic → reviews → local → comparison → recency → docs → concept → debugging. Explicit
+`channels` also accepts category names (e.g. `tech,academic`).
 
 Which channels are on is controlled by the allowlist in `~/.agent-reach/fanout-defaults.json`;
 see [`fanout-defaults.example.json`](https://github.com/DuanZGit/D-reach/blob/master/fanout-defaults.example.json). Disable a channel by

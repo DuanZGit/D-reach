@@ -74,15 +74,16 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 
 | 档 | 行为 | 什么时候用 |
 | --- | --- | --- |
-| `auto`（默认） | 底座 4 路 + 模型补 0–3 条专项 | 绝大多数情况 |
+| `auto`（默认） | 健康度动态底座（≤5 路）+ 模型选 0–2 个类别 | 绝大多数情况 |
 | `quick` | 固定 3 路：`qianfan + fcdev + tf` | 已知要中英通用，只想快 |
 | `base` | 正向清单里的 base 路由（共 23 条） | 调研、要多来源互证 |
 | `deep` | base 加 deep 清单（共 44 条） | 深挖、要一手源和论文 |
 
-`auto` 的做法：固定底座 `tf + parallel + anysearch + keenable + tavily` 中英各查一遍，再让模型从通道菜单里
-补 0–3 条专项（找仓库 → `gh`；论文 → `oalex/crossref/fcres`；口碑 → `xhs/bili/zhihu`；
-报错 → `se/fcdev`；概念 → `wiki`；本地生活 → `serper/fcs`）。模型判不出来时退到正则规则，
-规则顺序为 repo → 学术 → 口碑 → 本地 → 对比 → 时效 → 文档 → 概念 → 排障。
+`auto` 的做法（照 SearXNG 的类别 → 引擎组模型）：底座从免费候选池
+`tf + anysearch + keenable + qianfan + parallel + tavily` 里按近 60 轮成功率挑最多 5 路（挂起或成功率 < 0.5 的自动掉队），
+中英各查一遍；模型在同一次调用里选 0–2 个类别（`tech` 编程 / `academic` 论文 / `community` 口碑 / `news` 时效热榜 /
+`social` 指定社交平台 / `reference` 百科），类别再展开成具体通道（每类 ≤4、总 ≤6）。模型判不出来时退到正则规则，
+规则顺序为 repo → 学术 → 口碑 → 本地 → 对比 → 时效 → 文档 → 概念 → 排障。显式 `channels` 也接受类别名（如 `tech,academic`）。
 
 哪个通道开、哪个不开，由 `~/.agent-reach/fanout-defaults.json` 的正向清单决定，
 示例见 [`fanout-defaults.example.json`](https://github.com/DuanZGit/D-reach/blob/master/fanout-defaults.example.json)。改配置就能停用通道，不用改脚本。

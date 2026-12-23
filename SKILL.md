@@ -221,10 +221,11 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 - 通道健康按「任一语言成功就算成功、两种都失败才算失败」记一笔，不会因为双查把连败计数翻倍；
   单边失败会额外记一次 `degraded` 连败，连续 3 轮单边失败就进退避阶梯（不让一侧持续坏掉被另一侧的成功掩盖）。
 
-> 判档不在 fanout.sh 里做。`auto` 的做法照搬 Google AI Mode / ChatGPT / Perplexity：模型只写检索词，
-> 搜索后端固定 —— 纯免费底座 `tf + parallel + anysearch + keenable + tavily` 每轮都跑（中英各一遍），
-> 模型在同一次调用里再补 0-3 个专项/按需通道（gh / oalex,fcres / se,fcdev / hn / jj,segfault / xhs,bili,zhihu / wiki /
-> qianfan,zhihuall / langsearch / serper / youcom / 点名平台时的 weibo,douyin,youtube 等 16 路社媒）。模型不可用时退回 `SCENES` 正则挑专项，底座照跑。
+> 判档不在 fanout.sh 里做。`auto` 照 SearXNG 的「类别 → 引擎组」+ 挂起机制设计：模型只写检索词 + 选 0-2 个类别，
+> 类别（`route_config.py` 的 `CATEGORIES`：tech / academic / community / news / social / reference，general 就是底座）
+> 再展开成具体通道（每类 ≤4、总 ≤6）。底座不再写死：从免费候选池 `tf + anysearch + keenable + qianfan + parallel + tavily`
+> 按近 60 轮 `history.jsonl` 成功率挑最多 5 路（`channels.json` 里挂起的、成功率 < 0.5 的自动掉队），中英各查一遍。
+> 模型不可用时退回 `SCENES` 正则挑专项，底座照跑。显式 `channels` 参数也接受类别名（如 `tech,academic`）。
 > XHS 搜索有 2 分钟本地冷却；缺少 `xhs` CLI 时按未配置跳过。B站也有冷却，连打会直接跳过而不是硬撞风控。
 
 **通道健康状态**：每轮结果写进 `~/.agent-reach/channels.json`（ok / fail / streak_fail / suspend_until）。
@@ -238,7 +239,8 @@ bash $SKILLS/d-reach/scripts/fanout.sh "<query>" --zh "<中文词>" --en "<engli
 > 也就永远拿不到「成功」，从此静默消失、分不清坏了还是修好了。挂起到期重试解决这个死锁。
 
 **合并排序段**：输出最前面是 `### 🔀 合并排序（去重后 N 条：中文 a · 英文 b · 中英都命中 c）`，
-全部结果按 URL 去重后，按「命中源数 × 加权名次」排序（SearXNG 的 `calculate_score` 同构）。同一网页被中英两轮
+全部结果按 URL 去重后，按「命中源数 × 加权名次」排序（SearXNG 的 `calculate_score` 同构），
+并按 SearXNG 的分组配额加多样性约束：单一来源通道最多占 3 席（多源互证的条目不受限）。同一网页被中英两轮
 都命中算两票。条目形如 `- 〔中英〕**[标题](url)** — 3 源（tf#1·中 · tf#2·英 · parallel#4·英）`。
 **判可信度先看源数**：多个独立源（或中英两套检索词）都排前面，比任何单路第 1 条都硬。
 分节视图保留在后面，双查通道分成「· 中文检索」「· 英文检索」两节。

@@ -265,6 +265,7 @@ async function defaultChannelAllowlist(signal?: AbortSignal): Promise<{
   enabledForDeep: string[];
   knownChannels: string[];
   deepChannels: string[];
+  categories: AllowCategory[];
 }> {
   const cacheKey = routeCacheKey();
   const cacheable = ROUTE_CACHE_TTL_MS > 0;
@@ -309,11 +310,24 @@ async function defaultChannelAllowlist(signal?: AbortSignal): Promise<{
     knownChannels.push(row.key as string);
     if (row.tier === "deep") deepChannels.push(row.key as string);
   }
+  const categoryRows = parsed.categories ?? [];
+  if (!Array.isArray(categoryRows))
+    throw new Error("D-Reach returned an invalid categories list");
+  const categories: AllowCategory[] = [];
+  for (const raw of categoryRows) {
+    const row = raw as Record<string, unknown> | null;
+    if (!row || typeof row !== "object" || typeof row.key !== "string"
+        || typeof row.desc !== "string"
+        || !Array.isArray(row.channels) || row.channels.some((c) => typeof c !== "string"))
+      throw new Error("D-Reach returned an invalid category entry");
+    categories.push({ key: row.key as string, desc: row.desc as string, channels: row.channels as string[] });
+  }
   return {
     enabledByDefault: readList("enabledByDefault"),
     enabledForDeep: readList("enabledForDeep"),
     knownChannels,
     deepChannels,
+    categories,
   };
 }
 
@@ -326,57 +340,156 @@ async function defaultChannelAllowlist(signal?: AbortSignal): Promise<{
  */
 const INTENT_MODEL = process.env.D_REACH_INTENT_MODEL || "";
 
-// auto 档的固定底座：纯免费的通用网页搜索，每轮都跑、中英各查一遍。
-// 业内做法（Google AI Mode 的 query fan-out、ChatGPT/Claude 的 query rewrite、
-// Perplexity 的多子查询、SearXNG 的分类引擎组）都是「模型写检索词，后端固定」，
-// 模型不负责挑通用搜索引擎；所以这里底座写死，模型只补 0-3 个专项通道。
-const AUTO_BASE = ["tf", "parallel", "anysearch", "keenable", "tavily"];
+// auto 档的底座候选池：免费/不记账的通用网页通道。实际每轮按健康度挑（见 pickBase），
+// 不再写死固定几个 —— 照 SearXNG 的 SuspendedStatus 思路，挂起或近期成功率 < 0.5 的自动掉队。
+const BASE_POOL = ["tf", "anysearch", "keenable", "qianfan", "parallel", "tavily"];
+const BASE_MAX = 5;
 
-// 专项通道：站内/垂直库，只在问题需要时由模型挑；通用网页通道已在底座里，不进菜单
-const SPECIAL_MENU = CHANNEL_MENU.filter(([k]) => !AUTO_BASE.includes(k));
+/** 类别引擎组：模型选类别，类别展开成具体通道（route_config.py 的 CATEGORIES）。 */
+type AllowCategory = { key: string; desc: string; channels: string[] };
 
-const ROUTE_PROMPT =
-  "你是搜索检索词改写器，不是问答助手。绝对不要回答问题本身，只输出检索词。\n\n" +
-  "把用户的搜索意图改写成两版检索关键词：中文一版、英文一版。\n" +
-  "- 3-8 个词，保留专有名词、型号、版本号、年份；去掉「研究下」「看看」「有什么」「帮我」这类口语。\n" +
-  "- 英文版用英文圈子的说法（不要逐字直译）；中文版用中文圈子的说法。\n" +
-  "- 原句是哪种语言都要两版都写。\n\n" +
-  "再从下面的专项通道里挑 0-3 个（通用网页搜索已固定会跑，不用挑；不需要专项就写「无」）：\n" +
-  "- 找开源项目/仓库/轮子 → gh\n" +
-  "- 学术论文 → oalex,fcres\n" +
-  "- 报错排障/编程问答 → se,fcdev\n" +
-  "- 英文技术圈讨论 → hn\n" +
-  "- 中文技术社区 → jj,segfault\n" +
-  "- 真实体验/值不值/避坑/种草 → xhs,bili,zhihu\n" +
-  "- 概念定义/人物/地名 → wiki\n" +
-  "- 中文政策/本地生活/中文长尾 → qianfan,zhihuall\n" +
-  "- 最新动态/新闻 → langsearch\n" +
-  "- 电商/本地商家/Google 才有的 → serper\n" +
-  "- 通用网页补充快搜（按需） → youcom\n" +
-  "- 指定社媒平台（微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads） → 对应平台名，如 weibo,douyin,youtube\n\n" +
-  "只输出三行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
-  "中文：家用 NAS 选购 推荐 2026\n" +
-  "英文：best home NAS 2026 buying guide\n" +
-  "专项：xhs,zhihu\n\n" +
-  "可选专项通道：\n" +
-  SPECIAL_MENU.map(([k, v]) => `- ${k} ${v}`).join("\n");
+/** 读近 60 轮 history.jsonl 的通道 ok/fail + channels.json 的挂起状态；读不到就当无记录。 */
+function readChannelHealth(): Map<string, { ok: number; fail: number; suspended: boolean }> {
+  const stats = new Map<string, { ok: number; fail: number; suspended: boolean }>();
+  const get = (key: string) => {
+    let s = stats.get(key);
+    if (!s) stats.set(key, (s = { ok: 0, fail: 0, suspended: false }));
+    return s;
+  };
+  try {
+    const lines = readFileSync(join(DATA_DIR, "history.jsonl"), "utf8").trim().split("\n").slice(-60);
+    for (const line of lines) {
+      try {
+        const row = JSON.parse(line);
+        for (const r of Array.isArray(row?.results) ? row.results : []) {
+          if (typeof r?.key !== "string") continue;
+          if (r.status === "ok") get(r.key).ok += 1;
+          else if (r.status === "fail") get(r.key).fail += 1;
+        }
+      } catch (rowErr) {
+        // 历史里单行损坏不影响其余轮次统计
+      }
+    }
+  } catch (histErr) {
+    // history.jsonl 不存在/没权限 = 还没有历史，全部按先验处理
+  }
+  try {
+    const table = JSON.parse(readFileSync(join(DATA_DIR, "channels.json"), "utf8"));
+    for (const [key, raw] of Object.entries(table ?? {})) {
+      const row = raw as Record<string, unknown> | null;
+      const until = Date.parse(String(row?.suspend_until ?? ""));
+      if (Number.isFinite(until) && until > Date.now()) get(key).suspended = true;
+    }
+  } catch (healthErr) {
+    // channels.json 缺失 = 没有挂起记录
+  }
+  return stats;
+}
+
+/** 从底座候选池按健康度挑本轮底座：剔除挂起、近 60 轮成功率 < 0.5（≥5 样本）。 */
+function pickBase(): string[] {
+  const health = readChannelHealth();
+  const scored = BASE_POOL.map((key) => {
+    const s = health.get(key);
+    const ok = s?.ok ?? 0;
+    const n = ok + (s?.fail ?? 0);
+    // 样本少时向 0.75 先验收缩，避免一条记录就把通道排到顶或踢出
+    const rate = n >= 5 ? ok / n : (ok + 3) / (n + 4);
+    return { key, suspended: s?.suspended ?? false, rate, n };
+  }).filter((c) => !c.suspended && c.rate >= 0.5);
+  scored.sort((a, b) => b.rate - a.rate || b.n - a.n || BASE_POOL.indexOf(a.key) - BASE_POOL.indexOf(b.key));
+  const picked = scored.slice(0, BASE_MAX).map((c) => c.key);
+  return picked.length ? picked : ["tf", "anysearch"];
+}
+
+/** 路由改写 prompt：类别表从 --list --json 动态取，类别只在 route_config.py 维护。 */
+function buildRoutePrompt(categories: AllowCategory[]): string {
+  // general 就是底座候选池（自动跑），不让模型挑，避免它把付费通用源再加一遍
+  const selectable = categories.filter((c) => c.key !== "general");
+  return (
+    "你是搜索检索词改写器，不是问答助手。绝对不要回答问题本身，只输出检索词。\n\n" +
+    "把用户的搜索意图改写成两版检索关键词：中文一版、英文一版。\n" +
+    "- 3-8 个词，保留专有名词、型号、版本号、年份；去掉「研究下」「看看」「有什么」「帮我」这类口语。\n" +
+    "- 英文版用英文圈子的说法（不要逐字直译）；中文版用中文圈子的说法。\n" +
+    "- 原句是哪种语言都要两版都写。\n\n" +
+    "再从下面的类别里挑 0-2 个（通用网页类 general 已由底座按健康度自动跑，不用挑；不需要专项就写「无」）：\n" +
+    selectable.map((c) => `- ${c.key} ${c.desc}`).join("\n") +
+    "\n\n只输出三行，格式严格如下（不要解释、不要编号、不要加任何其他内容）：\n" +
+    "中文：家用 NAS 选购 推荐 2026\n" +
+    "英文：best home NAS 2026 buying guide\n" +
+    "类别：community,tech\n"
+  );
+}
 
 /**
- * 从模型输出里抠出合法通道名。
+ * 从模型输出抠类别与直接通道名。
  *
  * 按非字母数字切词再精确比对，不用正则 \b —— tf / se 这类两字母通道名用 \b
- * 容易在句子里误命中。模型偶尔无视「2-4 个」的约束（实测 solar-mini4 一次
- * 回了 13 个），这里统一截到 4 个。
+ * 容易在句子里误命中。模型偶尔多给，统一截到 2 类 / 3 直接通道。
  */
-function parseChannels(text: string): string[] {
-  // 优先只看「通道：」那一行 —— 第二行的英文检索词里可能含 se / gh 这类短词，
-  // 全文切词会误判成通道。模型没按格式输出时才退回全文切词。
-  const line = text.match(/(?:专项|通道)\s*[:：]\s*(.+)/)?.[1] ?? "";
-  const out: string[] = [];
+function parseSelection(text: string, categories: AllowCategory[]): { cats: string[]; channels: string[] } {
+  const line = text.match(/(?:专项|类别|通道)\s*[:：]\s*(.+)/)?.[1] ?? "";
+  const catKeys = new Set(categories.map((c) => c.key));
+  const cats: string[] = [];
+  const channels: string[] = [];
   for (const tk of line.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (VALID_CHANNELS.includes(tk) && !out.includes(tk)) out.push(tk);
+    if (!tk) continue;
+    if (catKeys.has(tk)) {
+      if (!cats.includes(tk)) cats.push(tk);
+    } else if (VALID_CHANNELS.includes(tk) && !channels.includes(tk)) {
+      channels.push(tk);
+    }
   }
-  return out.slice(0, 3);
+  return { cats: cats.slice(0, 2), channels: channels.slice(0, 3) };
+}
+
+/** 类别展开成具体通道：只收启用的通道（按档位），每类最多 4 个、总共最多 6 个。 */
+function expandCategories(
+  cats: string[],
+  defaults: {
+    enabledByDefault: string[];
+    enabledForDeep: string[];
+    knownChannels: string[];
+    deepChannels: string[];
+    categories: AllowCategory[];
+  },
+  exclude: string[],
+): string[] {
+  const out: string[] = [];
+  for (const cat of cats) {
+    const def = defaults.categories.find((c) => c.key === cat);
+    if (!def) continue;
+    let taken = 0;
+    for (const ch of def.channels) {
+      if (out.includes(ch) || exclude.includes(ch) || !defaults.knownChannels.includes(ch)) continue;
+      const enabled = defaults.deepChannels.includes(ch)
+        ? defaults.enabledForDeep.includes(ch)
+        : defaults.enabledByDefault.includes(ch);
+      if (!enabled) continue;
+      out.push(ch);
+      if (++taken >= 4) break;
+    }
+    if (out.length >= 6) break;
+  }
+  return out.slice(0, 6);
+}
+
+/** 显式 channels 里允许写类别名（如 tech,academic），展开成对应通道列表。 */
+function expandChannelTokens(value: string, defaults: {
+  enabledByDefault: string[];
+  enabledForDeep: string[];
+  knownChannels: string[];
+  deepChannels: string[];
+  categories: AllowCategory[];
+}): string {
+  const out: string[] = [];
+  for (const tok of value.split(",").map((v) => v.trim()).filter(Boolean)) {
+    const cat = defaults.categories.find((c) => c.key === tok);
+    for (const ch of cat ? cat.channels : [tok]) {
+      if (!out.includes(ch)) out.push(ch);
+    }
+  }
+  return out.join(",");
 }
 
 /**
@@ -403,14 +516,15 @@ function parseChinese(text: string): string {
 }
 
 /**
- * 让模型直接选通道，替代「场景分类 + 通道映射」两步走。
+ * 让模型改写检索词并选类别，类别再展开成通道（照 SearXNG 的 category → engines）。
  *
  * 为什么不用 classifier.dev：它 smart 档（model=jev）每次 $0.00275，而免 Key 免费
  * 额度只有 $0.00101，实测 12/12 全部 402，这条链路从来没真正生效过；fast 档
  * （laya）免费但不认中文抽象标签，12 条只对 1 条。
  *
- * 为什么直接问通道：给模型看「通道名 + 用途」，同一个会话模型 12/12 全对、
- * 1–2 秒。抽象的场景名（tech / general）边界模糊，模型没法区分。
+ * 为什么只选类别不选通道：给模型看「类别名 + 一句话描述」，比看 40 多个通道名便宜、
+ * 也更有扩展余地（类别在 route_config.py 里加通道不需要改 prompt）；原先把通道名
+ * 直接摆给模型也能对，但选项一多就漏。不要类别就只写检索词两行。
  *
  * 失败返回 null，调用方退回 pickByIntent 正则 —— 判档猜错不能让检索挂掉。
  * 失败原因写 /tmp/dreach-intent.log 方便排查（不打扰用户）。
@@ -429,6 +543,14 @@ async function rewriteQuery(
     } catch {}
   };
   if (!reg) return null;
+
+  // 类别表（--list --json，30s 缓存）—— prompt 里的可选项动态生成，不在 prompt 里写死
+  const defaults = await defaultChannelAllowlist(signal).catch((allowlistErr) => {
+    // 拿不到类别表就退回无类别（模型只能写直接通道名），不改写阻塞检索
+    return null;
+  });
+  if (signal?.aborted) throw abortedError();
+  const categories = defaults?.categories ?? [];
 
   // 用哪个模型：D_REACH_INTENT_MODEL 指定的，没指定就用当前会话模型。
   let model: any = null;
@@ -465,7 +587,7 @@ async function rewriteQuery(
             role: "user",
             // 全部指令放 user：pi 的 complete 会叠加自己的默认 system 提示，
             // system 里的约束实测被冲淡过两次（先回正文、后回 "search"）。
-            content: `${ROUTE_PROMPT}\n\n搜索意图：${query.slice(0, 500)}\n\n只输出那三行，不要回答这个问题。`,
+            content: `${buildRoutePrompt(categories)}\n\n搜索意图：${query.slice(0, 500)}\n\n只输出那三行，不要回答这个问题。`,
           },
         ],
       },
@@ -491,7 +613,13 @@ async function rewriteQuery(
   }
   if (signal?.aborted) throw abortedError();
 
-  const extra = parseChannels(raw);
+  const sel = parseSelection(raw, categories);
+  const extra = defaults
+    ? [...new Set([
+        ...sel.channels,
+        ...expandCategories(sel.cats, defaults, sel.channels),
+      ])]
+    : sel.channels;
   const zh = parseChinese(raw);
   const en = parseEnglish(raw);
   timingLog("rewrite", tComp, { ok: Boolean(zh || en), model: `${model.provider}/${model.id}` });
@@ -500,7 +628,7 @@ async function rewriteQuery(
     return null;
   }
   await dbg(
-    `模型改写 ${model.provider}/${model.id} → 中：${zh || "(无)"} | 英：${en || "(无)"} | 专项：${extra.join(",") || "无"}`,
+    `模型改写 ${model.provider}/${model.id} → 中：${zh || "(无)"} | 英：${en || "(无)"} | 类别：${sel.cats.join(",") || "无"} → 专项：${extra.join(",") || "无"}`,
   );
   return { zh, en, extra };
 }
@@ -512,7 +640,7 @@ async function rewriteQuery(
 function pickByIntent(query: string): { extra: string[]; why: string } {
   for (const s of SCENES) {
     if (s.re.test(query)) {
-      let extra = s.on.split(",").filter((k) => !AUTO_BASE.includes(k)).slice(0, 3);
+      let extra = s.on.split(",").filter((k) => !BASE_POOL.includes(k)).slice(0, 3);
       if (s.key === "platform") {
         // 场景里列了 13 个平台，按 query 实际点名的那个挑，不能一律取前 3 个
         extra = PLATFORM_HINTS.filter(([re]) => re.test(query)).map(([, k]) => k).slice(0, 3);
@@ -772,7 +900,14 @@ async function runFanout(
   if (profile === "deep") args.push("--deep");
   let why = "";
   let unclear = false;
-  const requestedChannels = channels.trim();
+  let requestedChannels = channels.trim();
+  if (requestedChannels) {
+    try {
+      requestedChannels = expandChannelTokens(requestedChannels, await defaultChannelAllowlist(signal));
+    } catch (allowlistErr) {
+      // 类别表拿不到时按原样当通道名传下去，由 fanout.sh 校验
+    }
+  }
   const explicitChannels = Boolean(requestedChannels);
   let on = requestedChannels || PROFILES[profile].on;
   // 每一轮都要中英两版检索词：调用方给了就用，否则让模型改写；拿不到的那版退回原句
@@ -802,9 +937,10 @@ async function runFanout(
       extra = fb.extra;
       tag = fb.why;
     }
-    on = [...AUTO_BASE, ...extra.filter((k) => !AUTO_BASE.includes(k))].join(",");
+    const base = pickBase();
+    on = [...base, ...extra.filter((k) => !base.includes(k))].join(",");
     why =
-      `底座 ${AUTO_BASE.join("+")}（中英各一遍）` +
+      `底座 ${base.join("+")}（按健康度挑选，中英各一遍）` +
       (extra.length ? ` + 专项 ${extra.join("+")}` : "") +
       (tag ? `（规则兜底：${tag}）` : rewritten ? "" : "（检索词改写失败，按原句搜）");
     unclear = !rewritten && !extra.length;
@@ -3619,13 +3755,12 @@ const searchTool = defineTool({
     "通用网页通道（tf/parallel/youcom/anysearch/keenable/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
-    "profile=auto（默认）= 固定底座 tf+parallel+anysearch+keenable+tavily（纯免费）+ 模型按意图补 0-3 个专项通道" +
-    "（gh 仓库 / oalex,fcres 论文 / se,fcdev 排障 / hn / jj,segfault / xhs,bili,zhihu,zhihuall,zhihuhot,zhida 口碑 / 微博/抖音/快手/YouTube/Reddit/X/TikTok 等平台通道 / wiki / qianfan / langsearch / serper / youcom 按需快搜）。" +
-    "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'）；显式 channels 是本轮白名单，不改默认清单。" +
+    "profile=auto（默认）= 底座从免费候选池 tf/anysearch/keenable/qianfan/parallel/tavily 按近 60 轮健康度挑最多 5 路（挂起或成功率 <0.5 的自动掉队）+ 模型按意图选 0-2 个类别（tech 编程 / academic 论文 / community 口碑 / news 时效热榜 / social 指定社交平台 / reference 百科），类别再展开成具体通道。" +
+    "规则覆盖不到时用 channels 显式指定（如 channels='hn,exa'，也可直接写类别名如 channels='tech,academic'）；显式 channels 是本轮白名单，不改默认清单。" +
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
-    "quick 选 3 路候选；base 有 22 条注册路由；deep 有 43 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
+    "quick 选 3 路候选；base 有 23 条注册路由；deep 有 44 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
     "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
     "时间与站点过滤：recency=day/week/month/year 限定时间范围；domains 是站点名单，如 ['github.com','-pinterest.com']，无前缀=只要这些站，- 前缀=排除。",
   parameters: Type.Object({
@@ -3640,14 +3775,15 @@ const searchTool = defineTool({
         ],
         {
           description:
-            "auto=免费底座 4 路 + 模型补 0-3 个专项（默认）；quick=3 路候选；base=22 条注册路由；deep=43 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
+            "auto=健康度动态底座（≤5 路免费通用）+ 模型选 0-2 个类别（默认）；quick=3 路候选；base=23 条注册路由；deep=44 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
         },
       ),
     ),
     channels: Type.Optional(
       Type.String({
         description:
-          "显式指定本轮白名单（搜索通道，不是抓取档），逗号分隔；覆盖 profile 和默认启用清单。" +
+          "显式指定本轮白名单（搜索通道或类别名），逗号分隔；覆盖 profile 和默认启用清单。" +
+          "类别：general / tech / academic / community / news / social / reference；" +
           "可选值：qianfan 千帆 / serper Google / tf TinyFish / exa 语义 / langsearch / " +
           "fcdev Firecrawl Dev / fcs Firecrawl v2 Search / fcres 论文 / tavily / parallel / " +
           "se StackExchange / hn / jj 掘金 / segfault / oalex / crossref / wiki / xhs 国内版小红书 / bili",
@@ -3806,7 +3942,8 @@ const searchTool = defineTool({
       // 规则没命中时必须明说自己没把握，并当场给出通道菜单 —— 让调用方
       // 一眼能看出「工具在猜」还是「按经验走」，不用再翻文档
       const MENU =
-        "想自己指定就传 channels：qianfan 中文综述(非来源) / tf 全网 / " +
+        "想自己指定就传 channels（通道名或类别名都行）：类别 tech / academic / community / news / social / reference；" +
+        "通道：qianfan 中文综述(非来源) / tf 全网 / " +
         "fcdev 官方文档 / se 报错 / hn 技术观点 / jj,segfault 中文技术(仅技术) / " +
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +

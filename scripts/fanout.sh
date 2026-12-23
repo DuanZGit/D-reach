@@ -112,13 +112,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$LIST" = "1" ]; then
-  if [ -n "$DREACH_BIN" ]; then
-    "$DREACH_BIN" route-config --script "$0" --defaults "$DEFAULTS_FILE" \
-      --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
-  else
-    python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
-      --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
-  fi
+  # 永远走 python route_config.py：类别表（CATEGORIES）只在那一份维护，
+  # Rust 侧 route-config 没有类别输出。插件对 --list --json 有 30s 缓存，这点耗时无感。
+  python3 "$DIR/route_config.py" --script "$0" --defaults "$DEFAULTS_FILE" \
+    --base "$BASE_CHANNELS" --deep "$DEEP_CHANNELS" --format "$LIST_FORMAT"
   exit $?
 fi
 ENQ="${ENQ:-$Q}"   # 没给 --en 时英文通道退回原 query，行为与改动前一致
@@ -2176,10 +2173,27 @@ for d in agg.values():
 ranked = sorted(agg.values(), key=lambda d: (-d["score"], -d["sources"], -len(d["hits"])))
 MERGE_TOP = max(15, N * 3)
 
-if ranked:
+# 多样性配额（照 SearXNG 的分组配额）：单一来源通道最多占 3 席，防一个源刷屏；
+# 整轮只有一个通道出结果时不限（用户就是点名看这个源）。
+SRC_CAP = 3
+all_src = {row[0] for row in MERGE_ROWS}
+picked = []
+per_src = {}
+for d in ranked:
+    if len(picked) >= MERGE_TOP:
+        break
+    uniq = {k for k, _r, _l in d["hits"]}
+    grp = next(iter(uniq)) if len(uniq) == 1 else ""
+    if len(all_src) > 1 and grp and per_src.get(grp, 0) >= SRC_CAP:
+        continue
+    if grp:
+        per_src[grp] = per_src.get(grp, 0) + 1
+    picked.append(d)
+
+if picked:
     print(f"### 🔀 合并排序（去重后 {len(ranked)} 条：中文 {LANG_N['中']} · 英文 {LANG_N['英']}"
-          f" · 中英都命中 {LANG_N['中英']}；前 {min(len(ranked), MERGE_TOP)} 条）\n")
-    for d in ranked[:MERGE_TOP]:
+          f" · 中英都命中 {LANG_N['中英']}；前 {len(picked)} 条）\n")
+    for d in picked:
         srcs = " · ".join(f"{k}#{r + 1}{'' if not DUAL else '·' + l}"
                           for k, r, l in sorted(d["hits"], key=lambda h: h[1]))
         print(f"- 〔{_ltag(d)}〕**[{d['title']}]({d['url']})** — {d['sources']} 源（{srcs}）"

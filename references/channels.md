@@ -123,8 +123,7 @@
 - **擅长**：官方定价页明写「No API key, no account, no credit card」，免 Key 档走 `https://api.you.com/mcp?profile=free` 的 `you-search`。官方称 p50 0.4s（实测 2.2s），结果带 `page_age` 日期和 `contents.highlights` 整段摘录，中文实测质量高（门票类问题直接给出各景点票价）。
 - **不擅长**：免 Key 免费档每天 100 次；该网关会 **403 掉 `Python-urllib` 默认 UA**（`scripts/mcp_call.py` 里已固定 `d-reach/1.0`）。
 - **代价**：免 Key 档 0（不记账，受免 Key 100 次/天限制）。配 `YOU_API_KEY` 时走官方 REST，按次计费（Standard $5/1k），请求前过 `gate youcom` 的 100 次/天闸门、成功后记一次账；**有付费 key 时不做中英双查**（只打一版，避免一轮扣两次）。
-- **别用它做**：一天超过 100 次的批量检索；也不要当默认底座（已从 `AUTO_BASE` 移除，只在模型点名时跑）。
-- **别用它做**：一天超过 100 次的批量检索。
+- **别用它做**：一天超过 100 次的批量检索；也不在自动底座候选池里（只在模型点名或显式 channels 时跑）。
 
 ### `anysearch` AnySearch · 垂直专库
 - **擅长**：每天 1000 次免费（10 QPS），20+ 垂直领域（法律、医疗、金融等专库）—— 这是现有通道没有的角度。返回的 `content` 字段是整篇清理后的正文。

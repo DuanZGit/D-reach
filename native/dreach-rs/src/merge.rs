@@ -3105,18 +3105,44 @@ pub fn run(args: &[String]) -> i32 {
             .then((db.hits.len()).cmp(&da.hits.len()))
     });
     let merge_top = std::cmp::max(15, n * 3);
-    if !order.is_empty() {
+    // 多样性配额（照 SearXNG 的分组配额）：单一来源通道最多占 3 席，防一个源刷屏；
+    // 整轮只有一个通道出结果时不限（用户就是点名看这个源）。
+    let src_cap = 3usize;
+    let all_src: HashSet<&String> = agg.iter().flat_map(|d| d.hits.iter().map(|(k, _, _)| k)).collect();
+    let multi_src = all_src.len() > 1;
+    let mut picked: Vec<usize> = Vec::new();
+    let mut per_src: HashMap<String, usize> = HashMap::new();
+    for &i in &order {
+        if picked.len() >= merge_top {
+            break;
+        }
+        let d = &agg[i];
+        let uniq: HashSet<&String> = d.hits.iter().map(|(k, _, _)| k).collect();
+        let grp = if uniq.len() == 1 {
+            uniq.into_iter().next().cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if multi_src && !grp.is_empty() && per_src.get(&grp).copied().unwrap_or(0) >= src_cap {
+            continue;
+        }
+        if !grp.is_empty() {
+            *per_src.entry(grp).or_insert(0) += 1;
+        }
+        picked.push(i);
+    }
+    if !picked.is_empty() {
         let head = format!(
             "### 🔀 合并排序（去重后 {} 条：中文 {} · 英文 {} · 中英都命中 {}；前 {} 条）\n",
             agg.len(),
             ln_zh,
             ln_en,
             ln_both,
-            std::cmp::min(agg.len(), merge_top)
+            picked.len()
         );
         push_line(&mut stdout, &head);
         push_line(&mut out_all, &head);
-        for &i in order.iter().take(merge_top) {
+        for &i in &picked {
             let d = &agg[i];
             let mut hits_sorted: Vec<&(String, usize, String)> = d.hits.iter().collect();
             hits_sorted.sort_by(|a, b| a.1.cmp(&b.1));

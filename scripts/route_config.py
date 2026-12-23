@@ -12,6 +12,46 @@ class RegistryError(ValueError):
     """SECTIONS 与 BASE_CHANNELS / DEEP_CHANNELS 不同步 —— 是代码问题，不是配置问题。"""
 
 
+# 类别引擎组（照 SearXNG 的 category → engines 模型）：
+# auto 档只让模型选类别，类别再展开成具体通道；通道可同时属于多个类别。
+CATEGORIES = {
+    "general": {
+        "desc": "通用网页：中英文全网、官方文档、新闻时效",
+        "channels": [
+            "qianfan", "serper", "tf", "fcs", "tavily", "parallel",
+            "youcom", "anysearch", "keenable", "brave", "exa", "langsearch",
+        ],
+    },
+    "tech": {
+        "desc": "编程技术：GitHub、StackExchange、HN、掘金、SegmentFault、Firecrawl Dev",
+        "channels": ["gh", "fcdev", "se", "hn", "jj", "segfault"],
+    },
+    "academic": {
+        "desc": "学术论文：OpenAlex、Crossref、Firecrawl Research",
+        "channels": ["oalex", "crossref", "fcres"],
+    },
+    "community": {
+        "desc": "真实体验/口碑：知乎、小红书、B站、Reddit",
+        "channels": ["zhihu", "zhihuall", "xhs", "bili", "reddit"],
+    },
+    "news": {
+        "desc": "时效/热榜：LangSearch、知乎热榜/直答、各平台热搜",
+        "channels": ["langsearch", "zhihuhot", "zhida", "weibohot", "douyinhot", "kuaishouhot"],
+    },
+    "social": {
+        "desc": "指定社交平台：微博、抖音、快手、公众号、YouTube、X、TikTok 等",
+        "channels": [
+            "weibo", "douyin", "kuaishou", "wechat", "wchannels", "youtube", "reddit",
+            "x", "tiktok", "linkedin", "instagram", "facebook", "threads",
+        ],
+    },
+    "reference": {
+        "desc": "百科概念：Wikipedia",
+        "channels": ["wiki"],
+    },
+}
+
+
 def parse_routes(script_path: Path, base_arg: str, deep_arg: str):
     source = script_path.read_text(encoding="utf-8")
     match = re.search(r"(?ms)^SECTIONS = \[\n(.*?)^\]", source)
@@ -47,6 +87,10 @@ def parse_routes(script_path: Path, base_arg: str, deep_arg: str):
         expected_tier = "deep" if entry["key"] in set(deep_keys) else "base"
         if entry["tier"] != expected_tier:
             raise RegistryError(f"Route tier mismatch for {entry['key']}")
+    for cat, spec in CATEGORIES.items():
+        unknown = [c for c in spec["channels"] if c not in route_keys]
+        if unknown:
+            raise RegistryError(f"Category {cat} references unknown channels: {', '.join(unknown)}")
     return entries, base_keys, deep_keys
 
 
@@ -102,6 +146,10 @@ def load_data(script_path: Path, defaults_path: Path, base_arg: str, deep_arg: s
         "enabledForDeep": enabled_deep,
         "defaults_error": error,
         "channels": channels,
+        "categories": [
+            {"key": cat, "desc": spec["desc"], "channels": spec["channels"]}
+            for cat, spec in CATEGORIES.items()
+        ],
     }
 
 
@@ -123,6 +171,7 @@ def main():
             "enabledForDeep": [],
             "defaults_error": prefix + str(exc),
             "channels": [],
+            "categories": [],
         }
 
     if args.format == "json":
