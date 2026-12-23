@@ -2,7 +2,12 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.0.9`
+当前版本：`1.1.0`
+
+## 1.1.0 — 2026-12-23
+
+- feat(social): d_reach_social 接入 Twitter(X) 通道（体检+搜索，登录态读 ~/.config/twitter-cli/env） (52d5a0a)
+- feat(channels): 接入 Keenable 语义搜索通道（base 档、中英双查、进 AUTO_BASE） (22311d5)
 
 ## 1.0.9 — 2026-12-20
 
