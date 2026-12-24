@@ -19,12 +19,19 @@ import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { enableCompileCache } from "node:module";
+
+// 冷启动每次都要 import playwright（~500ms），compile cache 能省掉一部分
+enableCompileCache?.();
+
+// 被别的进程 import（browser-worker）时只提供 renderPage，不跑 CLI 分支
+const isMain = !!process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 // chromium 起起来能吃掉整机内存，套上 browser-cap（systemd-run --scope MemoryMax=2G）。
 // 在 render.mjs 里自己重跑一遍，调用方（viaPlaywright）不用改。
 // 机器上没有 browser-cap（非 UG）或设了 DREACH_BROWSER_CAP=off 就不套。
 const CAP = process.env.DREACH_BROWSER_CAP || join(homedir(), ".local", "bin", "browser-cap");
-if (!process.env.DREACH_CAPPED && process.env.DREACH_BROWSER_CAP !== "off" && existsSync(CAP)) {
+if (isMain && !process.env.DREACH_CAPPED && process.env.DREACH_BROWSER_CAP !== "off" && existsSync(CAP)) {
   const r = spawnSync(CAP, [process.execPath, ...process.argv.slice(1)], {
     stdio: "inherit",
     env: { ...process.env, DREACH_CAPPED: "1" },
@@ -34,8 +41,8 @@ if (!process.env.DREACH_CAPPED && process.env.DREACH_BROWSER_CAP !== "off" && ex
 
 const argv = process.argv.slice(2);
 const allowPrivate = argv.includes("--allow-private");
-const url = argv.find((a) => !a.startsWith("--"));
-if (!url) {
+const cliUrl = argv.find((a) => !a.startsWith("--"));
+if (isMain && !cliUrl) {
   console.log(JSON.stringify({ ok: false, err: "no_url" }));
   process.exit(0);
 }
@@ -145,7 +152,7 @@ function isBlockedHostname(host) {
 }
 
 /** 校验请求 URL 是否允许发起：禁非 http(s)，未放行私网时拦截内网主机与 DNS 解析到的内网 IP。 */
-async function checkRequestTarget(rawUrl) {
+async function checkRequestTarget(rawUrl, allowPrivate = false) {
   let u;
   try {
     u = new URL(rawUrl);
@@ -178,9 +185,31 @@ async function checkRequestTarget(rawUrl) {
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
-// 微信正文是服务端渲染的，但部分站点要等 XHR 回填，统一给一个短的静默窗口
+// 静默窗口：不再固定等 1200ms，改成轮询正文长度——够长且连续两次不变就停（静态页 ~100ms），
+// 到 settleMs 硬截止（XHR 慢慢回填的站点最多也就等这么久）
 const SETTLE_MS = 1200;
 const TIMEOUT_MS = 25_000;
+
+async function settle(page, settleMs = SETTLE_MS, interval = 40) {
+  const deadline = Date.now() + settleMs;
+  let prev = -1;
+  let stable = 0;
+  while (true) {
+    const n = await page
+      .evaluate(() => (document.body ? document.body.innerText || "" : "").length)
+      .catch(() => -1);
+    if (n >= 200) {
+      if (n === prev) {
+        if (++stable >= 2) return;
+      } else {
+        stable = 0;
+      }
+    }
+    prev = n;
+    if (Date.now() >= deadline) return;
+    await page.waitForTimeout(interval);
+  }
+}
 
 // ESM 的 package 解析不认 NODE_PATH，得自己找全局安装位置
 async function loadChromium() {
@@ -321,65 +350,66 @@ async function iframeText(page) {
   return parts.join("\n\n");
 }
 
-const t0 = Date.now();
-let browser;
-let blockedReason = "";
-try {
-  const initialBlock = await checkRequestTarget(url);
-  if (initialBlock) {
-    blockedReason = initialBlock;
-    throw new Error(`SSRF_BLOCKED: ${initialBlock}`);
-  }
-  const chromium = await loadChromium();
-  browser = await chromium.launch({ headless: true });
-  const ctx = await browser.newContext({
-    userAgent: UA,
-    locale: "zh-CN",
-    viewport: { width: 1440, height: 900 },
-    extraHTTPHeaders: { "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
-  });
-  const page = await ctx.newPage();
-  await page.route("**/*", async (route) => {
-    const req = route.request();
-    const reason = await checkRequestTarget(req.url());
-    if (reason) {
-      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
-        blockedReason = reason;
-      }
-      await route.abort();
-      return;
+/**
+ * 渲染一个页面，返回结果对象（不打印、不启浏览器 —— 浏览器由调用方传进来）。
+ * CLI 自己 launch 再调它；browser-worker 复用它，省掉每次 import playwright 的 500ms。
+ */
+export async function renderPage(browser, url, { allowPrivate = false, settleMs = SETTLE_MS } = {}) {
+  const t0 = Date.now();
+  let blockedReason = "";
+  try {
+    const initialBlock = await checkRequestTarget(url, allowPrivate);
+    if (initialBlock) {
+      blockedReason = initialBlock;
+      throw new Error(`SSRF_BLOCKED: ${initialBlock}`);
     }
-    await route.continue();
-  });
-  const resp = await page.goto(url, {
-    waitUntil: "domcontentloaded",
-    timeout: TIMEOUT_MS,
-  });
-  // 目标站状态码：chromium 会把 404 页照常渲染出正文，不带上这个值，
-  // 调用方只能看到「抓到了 900 字」，把错误页当文章交付。
-  const httpStatus = resp ? resp.status() : 0;
-  await page.waitForTimeout(SETTLE_MS);
-  const out = await snapshot(page);
-  let text = out.text;
-  // 正文被塞进 iframe：老政府站、招聘站、文档预览都这么干。
-  // 主文档只有导航时，把子框架的 innerText 接上。
-  if (text.trim().length < 300) {
-    const inner = await iframeText(page);
-    if (inner) text = `${text.trim()}\n\n${inner}`;
-  }
-  if (text.trim().length < 400) {
-    const sh = await shadowText(page);
-    if (!codey(sh) && sh.trim().length > text.trim().length) text = sh;
-  }
-  // 行长指标必须跟着最终的 text 走：主文档是一片导航（avgLine=2），
-  // 但把 iframe 正文接上后它就该按真实正文算，否则还会被判成「骨架页」。
-  const finalLines = text
-    .split("\n")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  const finalChars = finalLines.reduce((s, l) => s + l.length, 0);
-  console.log(
-    JSON.stringify({
+    const ctx = await browser.newContext({
+      userAgent: UA,
+      locale: "zh-CN",
+      viewport: { width: 1440, height: 900 },
+      extraHTTPHeaders: { "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
+    });
+    const page = await ctx.newPage();
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      const reason = await checkRequestTarget(req.url(), allowPrivate);
+      if (reason) {
+        if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+          blockedReason = reason;
+        }
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+    const resp = await page.goto(url, {
+      waitUntil: "domcontentloaded",
+      timeout: TIMEOUT_MS,
+    });
+    // 目标站状态码：chromium 会把 404 页照常渲染出正文，不带上这个值，
+    // 调用方只能看到「抓到了 900 字」，把错误页当文章交付。
+    const httpStatus = resp ? resp.status() : 0;
+    await settle(page, settleMs);
+    const out = await snapshot(page);
+    let text = out.text;
+    // 正文被塞进 iframe：老政府站、招聘站、文档预览都这么干。
+    // 主文档只有导航时，把子框架的 innerText 接上。
+    if (text.trim().length < 300) {
+      const inner = await iframeText(page);
+      if (inner) text = `${text.trim()}\n\n${inner}`;
+    }
+    if (text.trim().length < 400) {
+      const sh = await shadowText(page);
+      if (!codey(sh) && sh.trim().length > text.trim().length) text = sh;
+    }
+    // 行长指标必须跟着最终的 text 走：主文档是一片导航（avgLine=2），
+    // 但把 iframe 正文接上后它就该按真实正文算，否则还会被判成「骨架页」。
+    const finalLines = text
+      .split("\n")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    const finalChars = finalLines.reduce((s, l) => s + l.length, 0);
+    return {
       ok: true,
       text,
       html: out.html,
@@ -393,17 +423,31 @@ try {
       finalUrl: page.url(),
       httpStatus,
       ms: Date.now() - t0,
-    }),
-  );
-} catch (e) {
-  const msg = e instanceof Error ? e.message.slice(0, 200) : String(e);
-  // PDF/图片直链：chromium 不渲染，它直接开始下载
-  const err = blockedReason
-    ? `SSRF_BLOCKED: ${blockedReason}`
-    : /Download is starting/i.test(msg)
-      ? "NOT_A_PAGE: 直接下载，不是网页"
-      : msg;
-  console.log(JSON.stringify({ ok: false, err, ms: Date.now() - t0 }));
-} finally {
-  if (browser) await browser.close().catch(() => {});
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message.slice(0, 200) : String(e);
+    // PDF/图片直链：chromium 不渲染，它直接开始下载
+    const err = blockedReason
+      ? `SSRF_BLOCKED: ${blockedReason}`
+      : /Download is starting/i.test(msg)
+        ? "NOT_A_PAGE: 直接下载，不是网页"
+        : msg;
+    return { ok: false, err, ms: Date.now() - t0 };
+  }
+}
+
+if (isMain) {
+  const t0 = Date.now();
+  let browser;
+  try {
+    const chromium = await loadChromium();
+    browser = await chromium.launch({ headless: true });
+    console.log(JSON.stringify(await renderPage(browser, cliUrl, { allowPrivate })));
+  } catch (e) {
+    console.log(
+      JSON.stringify({ ok: false, err: String(e?.message ?? e).slice(0, 200), ms: Date.now() - t0 }),
+    );
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+  }
 }
