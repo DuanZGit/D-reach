@@ -13,8 +13,24 @@
  *   - finalUrl 是跳转后的真实地址，登录墙（passport./login./sso.）靠它识别
  */
 import { lookup } from "node:dns/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+// chromium 起起来能吃掉整机内存，套上 browser-cap（systemd-run --scope MemoryMax=2G）。
+// 在 render.mjs 里自己重跑一遍，调用方（viaPlaywright）不用改。
+// 机器上没有 browser-cap（非 UG）或设了 DREACH_BROWSER_CAP=off 就不套。
+const CAP = process.env.DREACH_BROWSER_CAP || join(homedir(), ".local", "bin", "browser-cap");
+if (!process.env.DREACH_CAPPED && process.env.DREACH_BROWSER_CAP !== "off" && existsSync(CAP)) {
+  const r = spawnSync(CAP, [process.execPath, ...process.argv.slice(1)], {
+    stdio: "inherit",
+    env: { ...process.env, DREACH_CAPPED: "1" },
+  });
+  if (!r.error) process.exit(r.status ?? 1);
+}
 
 const argv = process.argv.slice(2);
 const allowPrivate = argv.includes("--allow-private");
