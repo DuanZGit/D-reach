@@ -2,7 +2,12 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.1.4`
+当前版本：`1.1.5`
+
+## 1.1.5 — 2026-12-30
+
+- feat(channels): monid 接入全部 29 个免费 sft 端点（--monid-tool 选择器） (d5b0f40)
+- refactor(render): 用 net.BlockList 重写 SSRF 校验并补 6to4/Teredo 拦截 (15305be)
 
 ## 1.1.4 — 2026-12-30
 
