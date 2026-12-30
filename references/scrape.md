@@ -13,13 +13,14 @@ BrightData / Jina / Firecrawl / browser_use。本机**没有注册 BrightData �
 | ① | 微信直连 | 免费 | `mp.weixin.qq.com/s/...`，见下节 |
 | ② | cookie 注入 | 免费 | 飞书 / 小红书等登录态站点 |
 | ③ | curl 直连 | 免费，0.1s | **默认起点**。桌面 UA + `--compressed` |
-| ④ | 本地 Playwright | 免费，1.5s | curl 拿回空壳（正文靠 JS 渲染） |
-| ⑤ | TinyFish fetch | 免费额度 | ④ 也失败时的托管渲染 |
-| ⑥ | Parallel fetch | 免费无 key | ⑤ 拿不到时的第二家托管抽取（索引不同，一家抽不出另一家可能行） |
-| ⑦ | Jina Reader | 免费无 key（20 RPM） | 零配置兜底 |
-| ⑧ | markdown.new | 免费无 key | Jina 限流或欠费时的等价备选 |
-| ⑨ | BrightData | 5000 次/月 | 真反爬站 |
-| ⑩ | archive.today | 免费 | 公开存档兜底（本机这条出站不通，见下） |
+| ④ | Lightpanda 本地渲染 | 免费，本地轻量浏览器 | curl 拿回空壳（正文靠 JS 渲染）；没装 lightpanda 就跳过 |
+| ⑤ | Playwright 本地渲染 | 免费，1.5s | Lightpanda 过不去时的完整浏览器渲染 |
+| ⑥ | TinyFish fetch | 免费额度 | 本地渲染也失败时的托管渲染 |
+| ⑦ | Parallel fetch | 免费无 key | ⑥ 拿不到时的第二家托管抽取（索引不同，一家抽不出另一家可能行） |
+| ⑧ | Jina Reader | 免费无 key（20 RPM） | 零配置兜底 |
+| ⑨ | markdown.new | 免费无 key | Jina 限流或欠费时的等价备选 |
+| ⑩ | BrightData | 5000 次/月 | 真反爬站 |
+| ⑪ | archive.today | 免费 | 公开存档兜底（本机这条出站不通，见下） |
 
 ③ 的模板：
 
@@ -32,7 +33,7 @@ curl -sL --compressed --max-time 25 -A "$UA" \
 # 先看状态码和 content-type 再决定怎么读：429/503 停手，application/pdf 走 pymupdf，image/* 直接放弃
 ```
 
-④ 的模板（需要 node + playwright；没装就跳过这档）：
+⑤ 的模板（需要 node + playwright；没装就跳过这档）：
 
 ```bash
 node "$SKILLS/d-reach/plugin/scripts/render.mjs" "$URL"

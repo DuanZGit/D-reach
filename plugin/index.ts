@@ -4,7 +4,7 @@
  * 定位：skill 里那些「要读 SKILL.md 才知道怎么拼」的操作，在这里变成一次工具调用。
  *
  *   d_reach         并发检索（auto 按场景选路 / quick / base / deep）
- *   d_reach_fetch   抓一个 URL：微信直连 / cookie 注入 / curl / Playwright / TinyFish / Jina / BrightData / archive.today
+ *   d_reach_fetch   抓一个 URL：微信直连 / cookie 注入 / curl / Lightpanda / Playwright / TinyFish / Parallel / Jina / markdown.new / BrightData / archive.today
  *                   十一档降级，失败按网络·反爬·付费墙·登录墙·解析分类，能说清「该不该重试」
  *   d_reach_quota   额度与通道健康（可选顺带跑一次官方校准）
  *
@@ -1609,7 +1609,7 @@ function judge(
     );
   }
   // 微信安全验证页：17KB 只有 JS，没有 #js_content。
-  // 不单独认出来就会被当成普通「缺 marker」，十档全跑一遍（实测 37–43 秒），
+  // 不单独认出来就会被当成普通「缺 marker」，全部档跑一遍（实测 37–43 秒），
   // 而它是 IP 级限流，换通道只会加重。加 Referer / Accept-Language 实测也无效。
   if (/secitptpage\/verify|环境异常.{0,20}完成验证/i.test(rawHtml)) {
     throw new StageFail(
@@ -1707,7 +1707,7 @@ function unescapeEntities(s: string): string {
 /**
  * 结构化直链（JSON / XML / RSS / Atom / 纯文本）。
  * 它们根本不是网页：htmlToText 会把它们当标签剔个精光，`chars < 300` 又会把它们判成空壳。
- * 实测：一条 RSS 源和一个 JSON 接口在修前都是「十档全失败」，而它们真是一字不差的数据。
+ * 实测：一条 RSS 源和一个 JSON 接口在修前都是「全部档失败」，而它们真是一字不差的数据。
  */
 function asStructured(body: string, ctype: string): Fetched | null {
   const t = body.trim();
@@ -1806,7 +1806,7 @@ const BINARY_SNIFF = /(\uFFFDPNG|\uFFFD\uFFFD|^PNG\u001a|^%PDF-)/;
 /**
  * 远程通道（TinyFish/Jina/BrightData/archive）的错误体不是「抓到了短正文」，
  * 而是「对方拒绝了」。不先认出来，它会被当成 300 字的空壳页，
- * 结果就是十档全试一遍（实测知乎 25.7s、贴吧 60.7s）后才给出毫无意义的失败。
+ * 结果就是全部档试一遍（实测知乎 25.7s、贴吧 60.7s）后才给出毫无意义的失败。
  */
 const UPSTREAM_REFUSAL: Array<{ re: RegExp; cls: FailClass; label: string }> = [
   // 余额不足必须排在 quota 前面：它说的是「账户没钱」而不是「这一轮打太快」，
@@ -2288,7 +2288,7 @@ async function viaCurl(url: string, allowPrivate = false, signal?: AbortSignal):
         throw new StageFail("parse", `PDF 解析失败：${parsed.err ?? "未知"}`);
       const text = String(parsed.text ?? "").trim();
       if (text.length < 200) {
-        // 扫描件没有文字层：换任何 HTTP 通道都是同一份字节，十档里剩下九档全是浪费
+        // 扫描件没有文字层：换任何 HTTP 通道都是同一份字节，剩下的档全是浪费
         throw new StageFail(
           "parse",
           `PDF 没有文字层（${parsed.pages ?? "?"} 页，扫描件需 OCR，不在本工具范围）`,
@@ -3145,7 +3145,7 @@ async function fetchUrl(url: string, allowPrivate = false, signal?: AbortSignal)
   if (signal?.aborted) throw abortedError();
   // 国内电商在无登录态下对所有通道都是同一堵墙：实测 2026-11-08 京东商品页
   // https://item.jd.com/10230695839309.html 跑完 curl/Playwright/TinyFish/Parallel/Jina
-  // 五档 78.2s（十档 99.7s）全判「要登录/反爬」，连 https://item.m.jd.com 也会
+  // 五档 78.2s（全部档 99.7s）全判「要登录/反爬」，连 https://item.m.jd.com 也会
   // 302 到 cfe.m.jd.com/privatedomain/risk_handler 的「京东验证」页。
   // 所以只留 curl（本机 IP）和 Jina（外部 IP）各一次机会，≤20s 就给结论。
   const EC_HOSTS = [
@@ -3311,7 +3311,7 @@ async function fetchUrl(url: string, allowPrivate = false, signal?: AbortSignal)
         if (e.cls === "ratelimit") return bail({ ratelimited: e.detail });
         if (DEAD_CLS.includes(e.cls)) await saveDead(url, stage, e.cls);
         // 登录墙 / 反爬 / 付费墙是「这个页面」的定性判断：换通道换不来身份和订阅。实测京东商品页
-        // 十档全败 99.7s，每一档都在说「要登录」。四档都这样判就是定论，剩下的
+        // 全部档失败 99.7s，每一档都在说「要登录」。四档都这样判就是定论，剩下的
         // Jina / md.new / BrightData / archive 只会再烧 40–60s 和额度。
         const walls = skipped.filter(
           (s) => s.cls === "login" || s.cls === "antibot" || s.cls === "paywall",
@@ -3319,7 +3319,7 @@ async function fetchUrl(url: string, allowPrivate = false, signal?: AbortSignal)
         if (walls.length >= 4) return { ...bail(), needHuman: walls };
         // 二进制直链：不是「这一档没成」，是这个 URL 根本不是网页，后面七档全是浪费
         if (e.fatal === "binary") return bail({ fatal: e.detail });
-        // 页面不存在是确定性结果：换十档都是同一份 404（实测跑完 44s，只换来 6 条「页面不存在」）。
+        // 页面不存在是确定性结果：换任何档都是同一份 404（实测跑完 44s，只换来 6 条「页面不存在」）。
         // 连续两档都报 404 就当定论，不再烧后面的限额通道。
         if (
           e.cls === "empty" &&
@@ -3776,7 +3776,7 @@ const searchTool = defineTool({
     "调研纪律（做方案调研/选型时）：第一轮 query 禁止含产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名），只写约束（硬件、平台、任务、时间、预算）；先扫出 ≥3 个候选并列进表，再深挖单个选手。不确定该用哪家时，产品名一进 query 就把答案锁死了。" +
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
-    "quick 选 3 路候选；base 有 23 条注册路由；deep 有 44 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
+    "quick 选 3 路候选；base 有 23 条注册路由；deep 有 45 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
     "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail/monid_tool/monid_args/monid_paid）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
     "Monid 免费端点：channels='monid' 时默认按 query 平台关键词选免费社媒搜索（$0，200/天）；也可用 monid_tool 指定 29 个免费端点之一：" +
     "ig_profile / ig_posts / ig_reels / ig_comments / li_search / li_enrich / people_enrich / people_search / " +
@@ -3798,7 +3798,7 @@ const searchTool = defineTool({
         ],
         {
           description:
-            "auto=健康度动态底座（≤5 路免费通用）+ 模型选 0-2 个类别（默认）；quick=3 路候选；base=23 条注册路由；deep=44 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
+            "auto=健康度动态底座（≤5 路免费通用）+ 模型选 0-2 个类别（默认）；quick=3 路候选；base=23 条注册路由；deep=45 条注册路由；实际请求数受默认启用清单影响；任何档位都中英双查",
         },
       ),
     ),
@@ -4515,7 +4515,7 @@ export default function dReachExtension(pi: ExtensionAPI) {
     handler: (args, ctx) => runSlashSearch(args, ctx, "auto"),
   });
   pi.registerCommand("reach-deep", {
-    description: "d-reach 检索（deep 43 路含限额通道）",
+    description: "d-reach 检索（deep 45 路含限额通道）",
     handler: (args, ctx) => runSlashSearch(args, ctx, "deep"),
   });
 }

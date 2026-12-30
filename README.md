@@ -31,7 +31,7 @@ No single search engine is good at everything:
 - Free tiers are finite — one careless fan-out can burn a month of quota
 - Scraped page text is mostly navigation chrome, so the model reads a lot and learns little
 
-d-reach arranges 43 channels into a routing table: pick routes by query shape, run them
+d-reach arranges <!-- AUTO:channels -->45<!-- /AUTO:channels --> channels into a routing table: pick routes by query shape, run them
 concurrently, dedupe across sources, and keep quota, caching, and private-network blocking
 in one layer. You ask the question; the plumbing is not your job.
 
@@ -52,6 +52,23 @@ Run a round from the shell:
 bash scripts/fanout.sh "ollama vs vllm"          # default tier
 bash scripts/fanout.sh "ollama vs vllm" --deep   # adds papers, semantic, recency channels
 ```
+
+### Zero-key channels
+
+These work without any API key; the rest degrade to "not configured" and are skipped.
+
+| Channel | What it does | Limit |
+| --- | --- | --- |
+| `gh`, `se`, `hn`, `jj`, `segfault` | GitHub / StackExchange / Hacker News / Juejin / SegmentFault | Keyless; `gh` 10 req/min, the rest unmetered |
+| `fcdev` | Firecrawl Developer Index | Keyless IP quota; a key switches to credits |
+| `oalex`, `crossref` | OpenAlex / Crossref academic metadata | Unmetered |
+| `wiki` | Wikipedia concepts and people | Unmetered |
+| `tavily`, `parallel` | Web search with excerpts | Keyless; rate-limited per IP (Tavily ~30 req/IP, then 429) |
+| `youcom` | You.com web search | Keyless 100 req/day |
+| `anysearch` | Web search plus 20+ vertical indexes | Keyless shared 1,000 req/day |
+| `keenable` | Semantic index | Public endpoint, IP rate-limited |
+| `xhs`, `bili` | Xiaohongshu / Bilibili | Need the local CLI and login state |
+| deep social routes | Weibo, Douyin, Kuaishou, WeChat, YouTube, Reddit, X, TikTok, LinkedIn, Instagram, Facebook, Threads and hot lists | Public endpoints, no account or key |
 
 ## Five tools
 
@@ -78,8 +95,8 @@ The free tiers come first, paid ones last, and failures are classified
 | --- | --- | --- |
 | `auto` (default) | Health-ranked base (≤5) plus 0–2 model-picked categories | Almost always |
 | `quick` | Fixed three routes: `qianfan + fcdev + tf` | Known-broad query, want speed |
-| `base` | Base routes in the allowlist (23 total) | Research, cross-verification |
-| `deep` | Base plus deep routes (44 total) | Deep dives, primary sources, papers |
+| `base` | Base routes in the allowlist (<!-- AUTO:base -->23<!-- /AUTO:base --> total) | Research, cross-verification |
+| `deep` | Base plus deep routes (<!-- AUTO:deep -->45<!-- /AUTO:deep --> total) | Deep dives, primary sources, papers |
 
 How `auto` works (SearXNG-style category → engine groups): the base is picked each round from the free pool
 `tf + anysearch + keenable + qianfan + parallel + tavily` by recent 60-round success rate (suspended or
@@ -105,8 +122,9 @@ weaknesses are documented in [`references/channels.md`](https://github.com/DuanZ
 | Academic | OpenAlex, Crossref, Firecrawl Research Index |
 | Community and vertical | Xiaohongshu, Bilibili, Zhihu (site / web / hot / direct answer), Wikipedia |
 
-The ten-tier fetch fallback (Jina Reader, BrightData, Playwright, markdown.new, archive.today
-and others) lives inside `d_reach_fetch` and is not one of these 43 search routes.
+The eleven-tier fetch fallback (Jina Reader, BrightData, Playwright, Lightpanda, markdown.new,
+archive.today and others) lives inside `d_reach_fetch` and is not one of these
+<!-- AUTO:channels -->45<!-- /AUTO:channels --> search routes.
 
 ## Quota
 

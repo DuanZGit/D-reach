@@ -35,7 +35,7 @@ upstream:
 >
 > **L2 起必用 `bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]` 并发执行默认启用清单，再进追深 / 反证轮。**
 > 只打一路（哪怕第一路出了结果）就下结论 = 违规。默认清单保存在 `~/.agent-reach/fanout-defaults.json`；省略的通道不运行。
-> 未配置清单时最多运行 23 条 base 路由；`--deep` 可将注册路由扩展到 44 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
+> 未配置清单时最多运行 23 条 base 路由；`--deep` 可将注册路由扩展到 45 条。清单使用正向启用项，`--on` 临时指定本轮白名单。
 > 国内版 XHS 使用可选的 `xhs` CLI；缺少 CLI 时标记未配置并跳过。站点登录态问题由 CLI 返回，不会自动登录。B站使用现有登录态。
 > 微博/抖音/快手/公众号/视频号/YouTube/Reddit/X/TikTok/LinkedIn/Instagram/Facebook/Threads 共 16 路走自研 `scripts/socialfree.py`（公开端点，无账号无 key；热榜直连公开接口，搜索类能直连就直连、其余走 anysearch 匿名索引的 site: 查询），不需要额外安装 CLI。
 > 千帆搜索已内置为 `scripts/qianfan_search.py`（5 个搜索 API + 每日免费配额调度，无需外部技能）。
@@ -56,7 +56,7 @@ upstream:
 > **query 去污染（做方案调研/选型时）**：第一轮 query 只写约束（硬件、平台、任务、时间、预算），禁止出现产品名或技术栈（llama.cpp、Ollama、模型名、框架名、某库名）。产品名一进 query，通道只会返回那个产品的文章，等于自己把答案锁死。先扫出 ≥3 个候选并列进表，再深挖单个选手。实测（2026-11-30）：同一问题去掉产品名后，扫出了带产品名时两轮都零命中的 Windows 平台方案与笔记本硬件档位。
 1. **定档**：按「调研强度」判断本次是 L1 / L2 / L3，记住该档的**最小来源数与轮次**
 2. **铺开通道 = 一条命令**：`bash $SKILLS/d-reach/scripts/fanout.sh "<query>" [--deep]`
-   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 23 条 base 路由。`--deep` 再加 deep 清单（最多 44 条总路由）。**别一条一条串行试** ——
+   L2 起一律走它：按 `fanout-defaults.json` 的正向清单并发执行；没有配置文件时最多运行 23 条 base 路由。`--deep` 再加 deep 清单（最多 45 条总路由）。**别一条一条串行试** ——
    实测同一 query 3 路串行 2.95s vs 并行 1.30s：铺开耗时 ≈ 最慢那一路，与路数基本无关。
    L1 点查可只跑两路互证：`fanout.sh "<query>" --on hn,<最相关一路>`
    `--on` 临时设置本轮白名单，不修改默认清单。
@@ -125,7 +125,7 @@ Exa 立刻命中官方 wiki 和真实 issue）——长尾限定词交给 LangSe
 
 **免费优先**：`fanout-defaults.json` 显式列出默认启用的 base 路由；没有配置文件时最多运行 23 条 base 路由。
 XHS、知乎、千帆等路线是否运行由清单决定；缺少 xhs CLI 或 `BAIDU_API_KEY` 时显示未配置并跳过。
-`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 44 条。
+`--deep` 追加 `enabledForDeep` 中列出的路由，最多将总路由扩展到 45 条。
 **L3 无条件铺**（实测月余量 >96%，不用省着），L2 视首轮缺口补铺。
 
 ## 收尾自查（交付前逐条过）
@@ -477,10 +477,10 @@ BrightData 真实用量可对账：`curl -s -H "Authorization: Bearer $BRIGHTDAT
 
 | 文档 | 什么时候读 |
 |------|-----------|
-| [references/channels.md](references/channels.md) | **13 个通道逐个写清擅长/不擅长/代价/别用它做什么** —— 规则没命中时照着它选 `channels` |
+| [references/channels.md](references/channels.md) | **各通道逐个写清擅长/不擅长/代价/别用它做什么** —— 规则没命中时照着它选 `channels` |
 | [references/cn-reach.md](references/cn-reach.md) | **国内网络环境实测通道总表**（可达/不可达 + 替代链 + 细分路由）——选路前先看它 |
 | [references/search.md](references/search.md) | 搜索通道完整参数、**查询改写矩阵与分档调用序列** |
-| [references/scrape.md](references/scrape.md) | 抓取 / 网页阅读 / 公众号 / RSS / **抓取十档顺序与「假成功的六种形态」** |
+| [references/scrape.md](references/scrape.md) | 抓取 / 网页阅读 / 公众号 / RSS / **抓取十一档顺序与「假成功的六种形态」** |
 | [references/social.md](references/social.md) | 微博 / V2EX / Reddit / 公众号 / 豆瓣 / 知乎 |
 | [references/dev.md](references/dev.md) | gh CLI / DeepWiki / StackExchange / 掘金 完整用法 |
 | [references/video.md](references/video.md) | YouTube / B站 / 播客字幕 |

@@ -4,7 +4,7 @@
 
 # 搜索工具
 
-> **主路由表在 `SKILL.md`，国内环境通道实测清单在 [`cn-reach.md`](cn-reach.md)。本文只补参数细节，不重复路由。** 默认启用通道由 `~/.agent-reach/fanout-defaults.json` 的正向清单控制；无配置时最多运行 22 条 base 路由，`--deep` 最多 43 条。
+> **主路由表在 `SKILL.md`，国内环境通道实测清单在 [`cn-reach.md`](cn-reach.md)。本文只补参数细节，不重复路由。** 默认启用通道由 `~/.agent-reach/fanout-defaults.json` 的正向清单控制；无配置时最多运行 23 条 base 路由，`--deep` 最多 45 条。
 
 ## 调研强度与调用序列
 
@@ -32,7 +32,7 @@ curl -s --max-time 30 "https://r.jina.ai/https://blog.rust-lang.org/"
 
 | 轮 | 做什么 | 用什么 |
 |---|---|---|
-| 轮 1 发现 | 中英文 + 真实使用体验 + 中文长尾 + 学术一次全铺 | `fanout.sh "<query>"`（按默认清单运行，最多 22 条 base） |
+| 轮 1 发现 | 中英文 + 真实使用体验 + 中文长尾 + 学术一次全铺 | `fanout.sh "<query>"`（按默认清单运行，最多 23 条 base） |
 | 轮 2 追证 | 对轮 1 冒出的每个候选抓一手源；补反向体验 | Jina 读官方文档原文；`<候选> vs`、`<候选> 问题`、`<候选> 替代` |
 
 只有 Exa / BrightData / Jina / LangSearch / Firecrawl-SDK 才 `quota.py use`；fanout 按默认清单运行。
@@ -42,7 +42,7 @@ curl -s --max-time 30 "https://r.jina.ai/https://blog.rust-lang.org/"
 
 | 轮 | 做什么 | 用什么 |
 |---|---|---|
-| 1 广撒 | 中英文 + 学术 + 编程一手源 + 全网覆盖一次全铺 | `fanout.sh "<query>" --deep`（最多 43 条路由） |
+| 1 广撒 | 中英文 + 学术 + 编程一手源 + 全网覆盖一次全铺 | `fanout.sh "<query>" --deep`（最多 45 条路由） |
 | 2 追深 | 把首轮捞到的人名/机构/版本/术语回灌成新查询 | `fanout.sh "<回灌词> 原理/对比/评测" --deep` |
 | 3 反证 | `<主题> 缺点/失败/不推荐/争议/vs 替代` | `fanout.sh "<主题> 缺点 不推荐" --deep`；反证轮**不并入**前两轮计数 |
 
@@ -81,7 +81,7 @@ Firecrawl Developer（`repos`/`sources`/`topic` 过滤）；中文 query 时 Cro
 
 ## 免费通道铺开清单（不限量，深挖主力）
 
-> **别逐条手打** —— 这些里能一起铺的由 `fanout.sh` 按 `enabledByDefault` 清单并发执行（无配置时最多 22 条 base 路由）。
+> **别逐条手打** —— 这些里能一起铺的由 `fanout.sh` 按 `enabledByDefault` 清单并发执行（无配置时最多 23 条 base 路由）。
 > 下表留作「fanout 没覆盖到的场景」查漏。
 
 | 场景 | 通道 | 命中数（L2 建议） | fanout 覆盖？ |

@@ -31,7 +31,7 @@
 - 免费额度是有限的，闷头并发一轮就把一个月的量烧掉
 - 网页正文抓回来一堆导航栏，模型读完也找不到答案
 
-d-reach 把 44 条通道排成一张路由表，按问题特征自动选路、并发跑完、跨源去重，
+d-reach 把 <!-- AUTO:channels -->45<!-- /AUTO:channels --> 条通道排成一张路由表，按问题特征自动选路、并发跑完、跨源去重，
 再把额度、缓存、私网拦截这些脏活收在一层里。你是问问题，不是管管道。
 
 ## 30 秒上手
@@ -51,6 +51,23 @@ bash ~/.agents/skills/d-reach/scripts/fanout.sh --list
 bash scripts/fanout.sh "ollama vs vllm"          # 默认档：按正向清单并发
 bash scripts/fanout.sh "ollama vs vllm" --deep   # 深调研：加论文/语义/时效通道
 ```
+
+### 零 Key 可用通道
+
+下面这些通道不配任何 API key 也能跑；其余通道未配置时标记跳过，不影响本轮。
+
+| 通道 | 干什么 | 限制 |
+| --- | --- | --- |
+| `gh`、`se`、`hn`、`jj`、`segfault` | GitHub / StackExchange / Hacker News / 掘金 / SegmentFault | 免 Key；`gh` 10 次/分钟，其余不限量 |
+| `fcdev` | Firecrawl Developer Index | 免 Key 按 IP 限额；配 key 走 credits |
+| `oalex`、`crossref` | OpenAlex / Crossref 学术元数据 | 不限量 |
+| `wiki` | Wikipedia 概念/人物 | 不限量 |
+| `tavily`、`parallel` | 全网搜索 + 正文摘录 | 免 Key；按 IP 限流（Tavily 约 30 次/IP 后 429） |
+| `youcom` | You.com 全网搜索 | 免 Key 100 次/天 |
+| `anysearch` | 全网搜索 + 20+ 垂直库 | 免 Key 共享 1,000 次/天 |
+| `keenable` | 语义索引 | 公共端点，按 IP 限速 |
+| `xhs`、`bili` | 小红书 / B站 | 需本地 CLI 与登录态 |
+| deep 自研社媒路 | 微博、抖音、快手、公众号、视频号、YouTube、Reddit、X、TikTok、LinkedIn、Instagram、Facebook、Threads 及热榜 | 公开端点，无账号无 key |
 
 ## 五个工具
 
@@ -76,8 +93,8 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 | --- | --- | --- |
 | `auto`（默认） | 健康度动态底座（≤5 路）+ 模型选 0–2 个类别 | 绝大多数情况 |
 | `quick` | 固定 3 路：`qianfan + fcdev + tf` | 已知要中英通用，只想快 |
-| `base` | 正向清单里的 base 路由（共 23 条） | 调研、要多来源互证 |
-| `deep` | base 加 deep 清单（共 44 条） | 深挖、要一手源和论文 |
+| `base` | 正向清单里的 base 路由（共 <!-- AUTO:base -->23<!-- /AUTO:base --> 条） | 调研、要多来源互证 |
+| `deep` | base 加 deep 清单（共 <!-- AUTO:deep -->45<!-- /AUTO:deep --> 条） | 深挖、要一手源和论文 |
 
 `auto` 的做法（照 SearXNG 的类别 → 引擎组模型）：底座从免费候选池
 `tf + anysearch + keenable + qianfan + parallel + tavily` 里按近 60 轮成功率挑最多 5 路（挂起或成功率 < 0.5 的自动掉队），
@@ -101,7 +118,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 | 社区与垂直 | 小红书、B站、知乎（站内/全网/热榜/直答）、Wikipedia |
 
 抓取侧的十一档降级（Lightpanda、Jina Reader、BrightData、Playwright、markdown.new、archive.today 等）
-是 `d_reach_fetch` 内部的通路，不占这 44 条搜索路由。
+是 `d_reach_fetch` 内部的通路，不占这 <!-- AUTO:channels -->45<!-- /AUTO:channels --> 条搜索路由。
 
 ## 额度
 

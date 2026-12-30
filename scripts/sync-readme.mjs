@@ -25,13 +25,18 @@ const version = JSON.parse(read("package.json")).version;
 
 // 通道数：直接问 fanout.sh，避免 README 写死的数字和路由表脱节
 let channels = "0";
+let base = "0";
+let deep = "0";
 try {
   const list = execFileSync("bash", [join(ROOT, "scripts/fanout.sh"), "--list"], {
     cwd: ROOT,
     encoding: "utf8",
     timeout: 30000,
   });
-  channels = String(list.split("\n").filter((l) => /^\s{2}[a-z]+\s+(base|deep)\s/.test(l)).length);
+  const rows = list.split("\n").filter((l) => /^\s{2}[a-z]+\s+(base|deep)\s/.test(l));
+  channels = String(rows.length);
+  base = String(rows.filter((l) => /^\s{2}[a-z]+\s+base\s/.test(l)).length);
+  deep = String(rows.length);
 } catch (e) {
   console.warn(`  ⚠️ fanout.sh --list 失败，通道数沿用旧值：${String(e.message).split("\n")[0]}`);
 }
@@ -45,6 +50,8 @@ const today = new Date().toLocaleDateString("sv-SE"); // sv-SE 输出 YYYY-MM-DD
 const VALUES = {
   version,
   channels,
+  base,
+  deep,
   tools: String(tools),
   updated: today,
 };
