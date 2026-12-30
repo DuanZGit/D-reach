@@ -6,6 +6,8 @@
 
 ## 未发布
 
+- docs(release): 更新包描述为九档抓取 (cff48e0)
+- refactor(fetch): 移除 d-reach 本地浏览器渲染档 (538341b)
 - chore(agents): 补仓库改动同步 README 规则 (9da82cf)
 - docs(readme): 统一通道与抓取档口径，补零 Key 通道表 (c0cf88f)
 
