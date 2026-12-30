@@ -114,7 +114,7 @@ const pkg = {
   name: NAME,
   version,
   description:
-    "Bilingual multi-channel search (43 channels) + 9-tier web fetching + video understanding — the search front door for pi, with quota accounting, SSRF guards, and a 15-minute cache",
+    `Bilingual multi-channel search (${(readFileSync(join(ROOT, "README.md"), "utf8").match(/<!-- AUTO:channels -->(\d+)<!-- \/AUTO:channels -->/) || [0, "45"])[1]} channels) + 9-tier web fetching + video understanding — the search front door for pi, with quota accounting, SSRF guards, and a 15-minute cache`,
   type: "module",
   keywords: ["pi-package", "pi-extension", "pi-web", "search", "web-search", "scrape", "bilingual"],
   license: "MIT",
