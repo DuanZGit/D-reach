@@ -4,7 +4,7 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/DuanZGit/D-reach/master/docs/covers/d-reach.png" alt="d-reach cover" width="880"></p>
 
-<p align="center"><strong>One question, <code><!-- AUTO:channels -->44<!-- /AUTO:channels --></code> channels at once</strong><br><sub>Bilingual query rewriting · cross-source dedupe · quota accounting · SSRF guard · 15-minute cache</sub></p>
+<p align="center"><strong>One question, <code><!-- AUTO:channels -->45<!-- /AUTO:channels --></code> channels at once</strong><br><sub>Bilingual query rewriting · cross-source dedupe · quota accounting · SSRF guard · 15-minute cache</sub></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@duanz/pi-d-reach"><img src="https://img.shields.io/npm/v/@duanz%2Fpi-d-reach.svg?style=flat-square" alt="npm"></a>
@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>Currently <code><!-- AUTO:version -->1.1.2<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-24<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
+<p align="center"><sub>Currently <code><!-- AUTO:version -->1.1.3<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> tools · updated <!-- AUTO:updated -->2026-12-30<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">Changelog</a></sub></p>
 
 ---
 
@@ -95,7 +95,7 @@ editing config, not scripts.
 
 ## Channels
 
-<!-- AUTO:channels -->44<!-- /AUTO:channels --> channels in four groups. Per-channel strengths and
+<!-- AUTO:channels -->45<!-- /AUTO:channels --> channels in four groups. Per-channel strengths and
 weaknesses are documented in [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md).
 
 | Group | Channels |

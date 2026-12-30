@@ -4,7 +4,7 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/DuanZGit/D-reach/master/docs/covers/d-reach.png" alt="d-reach cover" width="880"></p>
 
-<p align="center"><strong>一次提问，<code><!-- AUTO:channels -->44<!-- /AUTO:channels --></code> 条通道同时出发</strong><br><sub>中英双语改写 · 跨源去重合并 · 额度记账 · SSRF 防护 · 15 分钟缓存</sub></p>
+<p align="center"><strong>一次提问，<code><!-- AUTO:channels -->45<!-- /AUTO:channels --></code> 条通道同时出发</strong><br><sub>中英双语改写 · 跨源去重合并 · 额度记账 · SSRF 防护 · 15 分钟缓存</sub></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@duanz/pi-d-reach"><img src="https://img.shields.io/npm/v/@duanz%2Fpi-d-reach.svg?style=flat-square" alt="npm"></a>
@@ -18,7 +18,7 @@
 <code>pi install npm:@duanz/pi-d-reach</code>
 </p>
 
-<p align="center"><sub>当前 <code><!-- AUTO:version -->1.1.2<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> 个工具 · 更新于 <!-- AUTO:updated -->2026-12-24<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">更新日志</a></sub></p>
+<p align="center"><sub>当前 <code><!-- AUTO:version -->1.1.3<!-- /AUTO:version --></code> · <code><!-- AUTO:tools -->5<!-- /AUTO:tools --></code> 个工具 · 更新于 <!-- AUTO:updated -->2026-12-30<!-- /AUTO:updated --> · <a href="./CHANGELOG.md">更新日志</a></sub></p>
 
 ---
 
@@ -90,7 +90,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 
 ## 通道
 
-<!-- AUTO:channels -->44<!-- /AUTO:channels --> 条，按用途分四类。每个通道擅长什么、不擅长什么，见
+<!-- AUTO:channels -->45<!-- /AUTO:channels --> 条，按用途分四类。每个通道擅长什么、不擅长什么，见
 [`references/channels.md`](https://github.com/DuanZGit/D-reach/blob/master/references/channels.md)。
 
 | 类别 | 通道 |

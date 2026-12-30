@@ -2,7 +2,18 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.1.2`
+当前版本：`1.1.3`
+
+## 1.1.3 — 2026-12-30
+
+- feat(channels): 接入 Monid 网关 search1api 通道（付费 deep 档，按次记账） (c290c2c)
+- docs: 补 AGENTS.md 的 Git 使用说明 (8a7d74b)
+- perf(render): 自适应静默窗口替固定 SETTLE_MS，导出 renderPage 供常驻 worker 复用 (26648f4)
+- fix(render): 本地 Playwright 渲染套 browser-cap 的 2G 内存上限 (8f11b8c)
+
+## 1.1.2 — 2026-12-24
+
+- 版本发布
 
 ## 1.1.1 — 2026-12-23
 
