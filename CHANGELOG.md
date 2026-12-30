@@ -2,7 +2,11 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.1.3`
+当前版本：`1.1.4`
+
+## 1.1.4 — 2026-12-30
+
+- feat(channels): monid 默认免费 sft 社媒搜索，付费 search1api 需显式 --paid (1106cfa)
 
 ## 1.1.3 — 2026-12-30
 
