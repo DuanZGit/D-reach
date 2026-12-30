@@ -212,7 +212,7 @@ const CHANNEL_MENU: [string, string][] = [
   ["youcom", "通用快搜（按需；配 YOU_API_KEY 走官方付费 REST / 无 key 兜底 MCP）"],
   ["anysearch", "垂直专库（法律/医疗/金融）"],
   ["keenable", "Keenable 语义索引（每月 10 万次免费，无 key 走公共端点）"],
-  ["monid", "Monid 网关搜索 — search1api（按次付费 $0.001，deep 档）"],
+  ["monid", "Monid 网关搜索 — 默认 sft 免费社媒搜索（$0，200/天；付费 search1api 需 --paid，deep 档）"],
   ["weibo", "微博 — 公开搜索/主页（deep 档，自研免费层）"],
   ["douyin", "抖音 — 热榜/公开页（deep 档，自研免费层）"],
   ["kuaishou", "快手 — 精选/发现流（deep 档，自研免费层）"],
@@ -3753,7 +3753,7 @@ const searchTool = defineTool({
   label: "d-reach 检索",
   description:
     "中英双语多通道并发检索：每轮都会先把 query 改写成中文、英文两版检索词（也可用 zh/en 参数直接给），" +
-    "通用网页通道（tf/parallel/youcom/anysearch/keenable/tavily/serper/brave/fcs/exa/langsearch/monid）中英各查一遍；" +
+    "通用网页通道（tf/parallel/youcom/anysearch/keenable/tavily/serper/brave/fcs/exa/langsearch）中英各查一遍；" +
     "社区/垂直站只用本站语言（知乎/掘金/SegmentFault/千帆/小红书/B站吃中文，StackExchange/HN/GitHub/OpenAlex/Crossref/Firecrawl 开发者与论文索引吃英文）。" +
     "结果跨源去重合并排序，每条标〔中/英/中英〕，头部写中英各几条。" +
     "profile=auto（默认）= 底座从免费候选池 tf/anysearch/keenable/qianfan/parallel/tavily 按近 60 轮健康度挑最多 5 路（挂起或成功率 <0.5 的自动掉队）+ 模型按意图选 0-2 个类别（tech 编程 / academic 论文 / community 口碑 / news 时效热榜 / social 指定社交平台 / reference 百科），类别再展开成具体通道。" +
@@ -3949,7 +3949,7 @@ const searchTool = defineTool({
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +
         "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(按需/有key付费REST/无key兜底MCP) / " +
-        "anysearch 垂直专库 / keenable 语义索引 / monid 付费网关(search1api) / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
+        "anysearch 垂直专库 / keenable 语义索引 / monid 免费社媒搜索(付费 search1api 需 --paid) / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
         "weibo,douyin,kuaishou 微博抖音快手 / wechat,wchannels 公众号视频号 / " +
         "youtube,reddit,x,tiktok,linkedin,instagram,facebook,threads 海外平台 / weibohot,douyinhot,kuaishouhot 热榜";
       const head =

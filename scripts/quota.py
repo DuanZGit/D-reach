@@ -50,7 +50,8 @@ LIMITS = {
     "bili":        (None, 200),
     "youcom":      (None, 100),      # You.com 官方 Search API 免费档 100 次/天（2026-12-04 核实）
     "twitter":     (None, 100),
-    "monid":       (300, None),      # Monid 网关预充值余额：search1api $0.001/次，300/月 = 自设保守线（≈$0.30）
+    "monid":       (300, None),      # Monid 付费 search1api：$0.001/次，300/月 = 自设保守线（≈$0.30）；需显式 --paid
+    "monid_free":  (None, 200),     # Monid sft 免费社媒搜索：共享 200/天（50/小时未单列，00:00 UTC 重置），$0
 }
 # 不限量、不记账的免 Key 通道（写在这里只为 budget 里提醒，别去 use 它们）
 # 2026-10-26 校正：剔除已投毒的 cn.bing、搜索已退役的 V2EX、已退役的博客园，

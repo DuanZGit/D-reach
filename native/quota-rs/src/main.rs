@@ -20,7 +20,7 @@ extern "C" {
 const LOCK_EX: i32 = 2;
 const LOCK_UN: i32 = 8;
 
-const LIMITS: [(&str, Option<i64>, Option<i64>); 12] = [
+const LIMITS: [(&str, Option<i64>, Option<i64>); 13] = [
     ("brightdata", Some(5000), None),
     ("exa", Some(2500), Some(50)),
     ("firecrawl", Some(1000), Some(200)),
@@ -33,6 +33,7 @@ const LIMITS: [(&str, Option<i64>, Option<i64>); 12] = [
     ("youcom", None, Some(100)),
     ("twitter", None, Some(100)),
     ("monid", Some(300), None),
+    ("monid_free", None, Some(200)),
 ];
 
 const FREE_CHANNELS: [&str; 13] = [
