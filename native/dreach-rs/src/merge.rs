@@ -1455,6 +1455,101 @@ fn r_anysearch(ctx: &mut Mctx) -> Res {
     Res::Rows(ctx.rowify(rows))
 }
 
+fn r_monid(ctx: &mut Mctx) -> Res {
+    let d = match ctx.load_json("monid.json") {
+        Some(d) => d,
+        None => return Res::None,
+    };
+    let st = jget(&d, "status").map(py_str).unwrap_or_default().to_uppercase();
+    if let Some(code) = jget(&d, "code") {
+        if py_truthy(code) && st.is_empty() {
+            let m = jget(&d, "message")
+                .filter(|x| py_truthy(x))
+                .cloned()
+                .unwrap_or_else(|| code.clone());
+            return Res::Err(chars_take(&py_str(&m), 160));
+        }
+    }
+    if matches!(st.as_str(), "FAILED" | "BLOCKED" | "STOPPED" | "TIMED_OUT") {
+        let m = jget(&d, "reason")
+            .filter(|x| py_truthy(x))
+            .or_else(|| jget(&d, "message").filter(|x| py_truthy(x)))
+            .cloned()
+            .unwrap_or_else(|| s_val(&st));
+        return Res::Err(chars_take(&py_str(&m), 160));
+    }
+    if !st.is_empty() && st != "COMPLETED" {
+        return Res::Err(chars_take(&format!("monid run 未完成（{}）", st), 160));
+    }
+    if st.is_empty() {
+        if let Some(rid) = jget(&d, "runId").filter(|x| py_truthy(x)) {
+            return Res::Err(chars_take(
+                &format!("monid 异步 run 未完成（{}）", py_str(rid)),
+                160,
+            ));
+        }
+    }
+    if let Some(pr) = jget(&d, "providerResponse").filter(|x| x.is_object()) {
+        if let Some(h) = jget(pr, "httpStatus").and_then(|x| x.as_i64()) {
+            if h >= 400 {
+                let msg = jget(pr, "error")
+                    .map(|e| {
+                        if e.is_object() {
+                            jget(e, "message").map(py_str).unwrap_or_default()
+                        } else {
+                            py_str(e)
+                        }
+                    })
+                    .unwrap_or_default();
+                let s = format!("provider HTTP {}: {}", h, msg).trim().to_string();
+                return Res::Err(chars_take(&s, 160));
+            }
+        }
+    }
+    let items = jget(&d, "output").and_then(|o| jget(o, "results"));
+    let items = match items {
+        Some(Value::Array(a)) => a,
+        _ => {
+            let pairs = walk_generic(ctx, &d);
+            return Res::Rows(ctx.rowify(pairs));
+        }
+    };
+    let mut rows: Vec<(Value, Value, Value)> = Vec::new();
+    for it in items {
+        if !it.is_object() {
+            continue;
+        }
+        let pubd: String = jget(it, "published_date")
+            .or_else(|| jget(it, "publishedDate"))
+            .or_else(|| jget(it, "date"))
+            .map(py_str)
+            .unwrap_or_default()
+            .chars()
+            .take(10)
+            .collect();
+        let raw = jget(it, "snippet")
+            .filter(|x| py_truthy(x))
+            .or_else(|| jget(it, "content"))
+            .map(py_str)
+            .unwrap_or_default();
+        let mut snip = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !pubd.is_empty() {
+            snip = format!("[{}] {}", pubd, snip);
+        }
+        let link = jget(it, "link")
+            .filter(|x| py_truthy(x))
+            .or_else(|| jget(it, "url"))
+            .cloned()
+            .unwrap_or_else(|| s_val(""));
+        rows.push((
+            jget(it, "title").cloned().unwrap_or_else(|| s_val("")),
+            link,
+            s_val(&trunc_str(&snip, 140)),
+        ));
+    }
+    Res::Rows(ctx.rowify(rows))
+}
+
 fn r_keenable(ctx: &mut Mctx) -> Res {
     let d = match ctx.load_json("keenable.json") {
         Some(d) => d,
@@ -1847,6 +1942,7 @@ fn parse_channel(ctx: &mut Mctx, key: &str) -> Res {
         "youcom" => r_youcom(ctx),
         "anysearch" => r_anysearch(ctx),
         "keenable" => r_keenable(ctx),
+        "monid" => r_monid(ctx),
         "fcs" => r_fcs(ctx),
         "wiki" => r_wiki(ctx),
         "xhs" => r_xhs(ctx),
@@ -1892,6 +1988,7 @@ pub static SECTIONS: &[Section] = &[
     Section { key: "youcom", name: "You.com 免 key MCP（100 次/天，0.4s）", note: "免 key 无账号；每天 100 次", deep_only: false },
     Section { key: "anysearch", name: "AnySearch（1000 次/天，20+ 垂直域）", note: "带 key 额度不按 IP；每天 1000 次", deep_only: false },
     Section { key: "keenable", name: "Keenable（语义索引，每月 10 万次免费）", note: "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", deep_only: false },
+    Section { key: "monid", name: "Monid 网关 → search1api（按次付费 $0.001）", note: "需 MONID_API_KEY；预充值余额，deep 档", deep_only: true },
     Section { key: "fcs", name: "Firecrawl v2 Search（全文搜索，质量高）", note: "消耗 firecrawl credits，已 quota.py use", deep_only: false },
     Section { key: "wiki", name: "Wikipedia（概念/人物/地名）", note: "完全免费无限量", deep_only: false },
     Section { key: "xhs", name: "国内版小红书（真实体验/种草/避坑）", note: "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", deep_only: false },
@@ -2423,7 +2520,7 @@ fn native_lang(key: &str, enq: &str, zhq: &str, q: &str) -> String {
 fn ch_w(key: &str) -> f64 {
     match key {
         "serper" | "tavily" | "fcs" | "fcdev" | "tf" | "exa" | "qianfan" | "fcres"
-        | "anysearch" | "keenable" | "brave" => 1.0,
+        | "anysearch" | "keenable" | "brave" | "monid" => 1.0,
         "langsearch" | "parallel" | "youcom" | "zhihuall" => 0.9,
         "oalex" | "crossref" | "se" | "zhihu" => 0.8,
         "hn" => 0.7,

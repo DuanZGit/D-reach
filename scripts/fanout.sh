@@ -86,7 +86,7 @@ has_cjk() {
   return 1
 }
 BASE_CHANNELS="qianfan gh fcdev se hn jj zhihu zhihuall brave segfault oalex crossref tf serper tavily parallel youcom anysearch keenable fcs wiki xhs bili"
-DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot"
+DEEP_CHANNELS="zhihuhot zhida langsearch exa fcres weibo douyin kuaishou wechat wchannels youtube reddit x tiktok linkedin instagram facebook threads weibohot douyinhot kuaishouhot monid"
 KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 
 # ---------- 参数 ----------
@@ -252,7 +252,7 @@ fi
 # ENCJK 在启动期的 python prelude 里已算好，这里不再另起进程。
 # 双语：中英两版检索词不同 → 通用网页通道各查一遍（结果合并时标「中/英」）
 DUAL=0; [ "$ZHQ" != "$ENQ" ] && DUAL=1
-BILINGUAL=" tf serper tavily parallel youcom anysearch keenable fcs brave exa langsearch "
+BILINGUAL=" tf serper tavily parallel youcom anysearch keenable fcs brave exa langsearch monid "
 # You.com 配了付费 key 时按次计费（$5/1K）→ 只打一版，不做中英双查，避免一轮扣两次。
 # 只有本轮真的会跑到 youcom 时才探 key，不给其他检索白加一次 load_key。
 if [ "$DUAL" = "1" ]; then
@@ -291,6 +291,8 @@ gate() {
   elif [ "$svc" = "tinyfish" ]; then
     TF_KEY=$(sh "$DIR/load_key.sh" TINYFISH_API_KEY https://agent.tinyfish.ai/api-keys 2>/dev/null) || { echo "key" > "$TMP/skip.tinyfish"; return 1; }
     return 0   # TinyFish search $0.00/次 → 不走 quota 记账
+  elif [ "$svc" = "monid" ]; then
+    MONID_KEY=$(sh "$DIR/load_key.sh" MONID_API_KEY https://monid.ai 2>/dev/null) || { echo "key" > "$TMP/skip.$svc"; return 1; }
   elif [ "$svc" = "serper" ]; then
     # Serper = Google 结果，2,500 次一次性赠送（不是每月重置），之后 $1/1000
     # 实测 1.85s 回 5 条，比 BrightData 快 5 倍、便宜得多 → 本地生活/电商首选
@@ -811,6 +813,25 @@ f_zhida() {   # 知乎直答（OpenAI 兼容 /v1/chat/completions）：AI 摘要
     -H 'Content-Type: application/json' -d "$_zbody" \
     -o "$TMP/zhida.json" -w '%{http_code}' > "$TMP/zhida.http" 2>/dev/null
 }
+f_monid() {   # Monid 网关 → search1api（按次付费 $0.001/次，预充值余额；deep 档）
+  gate monid || return 0
+  _mlim=8; [ "$N_SET" = "1" ] && _mlim="$N"
+  [ "$_mlim" -lt 1 ] && _mlim=1; [ "$_mlim" -gt 10 ] && _mlim=10
+  if has_cjk "$Q"; then _mlang="zh-CN"; else _mlang="en"; fi
+  _mbody=$( _b="{\"provider\":\"search1api\",\"endpoint\":\"/search\",\"input\":{\"body\":{\"query\":\"$(json_esc "$Q")\",\"max_results\":$_mlim,\"language\":\"$_mlang\""
+    case "$RECENCY" in day|week|month|year) _b="$_b,\"time_range\":\"$RECENCY\"" ;; esac
+    [ -n "$D_REACH_INC_JSON" ] && [ "$D_REACH_INC_JSON" != "[]" ] && _b="$_b,\"include_sites\":$D_REACH_INC_JSON"
+    [ -n "$D_REACH_EXC_JSON" ] && [ "$D_REACH_EXC_JSON" != "[]" ] && _b="$_b,\"exclude_sites\":$D_REACH_EXC_JSON"
+    printf '%s}}}' "$_b" )
+  _mcode=$(curl -s --max-time 30 -X POST "https://api.monid.ai/v1/run" \
+    -H "Authorization: Bearer $MONID_KEY" -H 'Content-Type: application/json' -d "$_mbody" \
+    -o "$TMP/monid.json" -w '%{http_code}' 2>/dev/null)
+  echo "$_mcode" > "$TMP/monid.http"
+  # 401/402/403 = 凭据或余额问题，不重试，按凭据类挂起
+  case "$_mcode" in 401|402|403) echo "auth" > "$TMP/monid.cls" ;; esac
+  [ "$_mcode" = "200" ] && charge monid
+  return 0
+}
 f_brave() {   # Brave Search API：自有索引（不经 Google/Bing），每月 $5 免费 credits ≈ 1000 次
   gate brave || return 0
   _bk=$(sh "$DIR/load_key.sh" BRAVE_API_KEY https://api-dashboard.search.brave.com/app/keys 2>/dev/null) || { echo "key" > "$TMP/skip.brave"; return 1; }
@@ -988,7 +1009,7 @@ if [ -n "$_T_START" ]; then _now_ms; _timing startup $((_NOW - _T_START)); fi
 for fn in f_se f_hn f_jj f_zhihu f_zhihuall f_zhihuhot f_zhida f_oalex f_crossref f_segfault f_fcdev f_gh f_qianfan f_tf f_serper f_fcs f_wiki f_tavily f_parallel f_youcom f_anysearch f_keenable f_brave f_xhs f_bili; do launch "$fn"; done
 # --on 显式点名时也要跑 deep 档通道，否则 deep 通道的结果会丢掉
 if [ "$DEEP" = 1 ] || [ -n "$ON" ]; then
-  for fn in f_langsearch f_exa f_fcres f_weibo f_douyin f_kuaishou f_wechat f_wchannels f_youtube f_reddit f_x f_tiktok f_linkedin f_instagram f_facebook f_threads f_weibohot f_douyinhot f_kuaishouhot; do launch "$fn"; done
+  for fn in f_langsearch f_exa f_fcres f_weibo f_douyin f_kuaishou f_wechat f_wchannels f_youtube f_reddit f_x f_tiktok f_linkedin f_instagram f_facebook f_threads f_weibohot f_douyinhot f_kuaishouhot f_monid; do launch "$fn"; done
 fi
 wait_stragglers() {
   # 慢尾巴软超时：等第一路返回后，其余还在跑的路再给 D_REACH_STRAGGLER_GRACE 秒（默认 15）。
@@ -1536,6 +1557,43 @@ def r_keenable():
         rows.append((it.get("title") or "", it.get("url") or "", trunc(snip, 140)))
     return rowify(rows)
 
+def r_monid():
+    d = load_json("monid.json")
+    if d is None:
+        return None
+    if isinstance(d, dict):
+        code = d.get("code")
+        st = str(d.get("status") or "").upper()
+        if code and not st:
+            return ("ERR", trunc(str(d.get("message") or code), 160))
+        if st in ("FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"):
+            return ("ERR", trunc(str(d.get("reason") or d.get("message") or st), 160))
+        if st and st != "COMPLETED":
+            return ("ERR", trunc(f"monid run 未完成（{st}）", 160))
+        if not st and d.get("runId"):
+            return ("ERR", trunc(f"monid 异步 run 未完成（{d.get('runId')}）", 160))
+        pr = d.get("providerResponse") if isinstance(d.get("providerResponse"), dict) else {}
+        http = pr.get("httpStatus")
+        if isinstance(http, int) and http >= 400:
+            err = pr.get("error")
+            msg = err.get("message") if isinstance(err, dict) else err
+            return ("ERR", trunc(f"provider HTTP {http}: {msg or ''}".strip(), 160))
+        out = d.get("output")
+        items = out.get("results") if isinstance(out, dict) else None
+        if not isinstance(items, list):
+            return rowify(walk_generic(d))
+        rows = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            pub = str(it.get("published_date") or it.get("publishedDate") or it.get("date") or "")[:10]
+            snip = re.sub(r"\s+", " ", str(it.get("snippet") or it.get("content") or "")).strip()
+            if pub:
+                snip = f"[{pub}] {snip}"
+            rows.append((it.get("title") or "", it.get("link") or it.get("url") or "", trunc(snip, 140)))
+        return rowify(rows)
+    return rowify(walk_generic(d))
+
 def _zhihu_rows(fname):
     """知乎开放平台 zhihu_search / global_search 共用：Data.Items[] 同构。"""
     d = load_json(fname)
@@ -1700,6 +1758,7 @@ SECTIONS = [
     ("youcom",   "You.com 免 key MCP（100 次/天，0.4s）", "免 key 无账号；每天 100 次", r_youcom, False),
     ("anysearch","AnySearch（1000 次/天，20+ 垂直域）", "带 key 额度不按 IP；每天 1000 次", r_anysearch, False),
     ("keenable", "Keenable（语义索引，每月 10 万次免费）", "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", r_keenable, False),
+    ("monid", "Monid 网关 → search1api（按次付费 $0.001）", "需 MONID_API_KEY；预充值余额，已 quota.py use；deep 档", r_monid, True),
     ("fcs",     "Firecrawl v2 Search（全文搜索，质量高）", "消耗 firecrawl credits，已 quota.py use", r_fcs, False),
     ("wiki",    "Wikipedia（概念/人物/地名）", "完全免费无限量", r_wiki, False),
     ("xhs",      "国内版小红书（真实体验/种草/避坑）", "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", r_xhs, False),
@@ -1922,7 +1981,7 @@ MERGE_ROWS = []     # (key, name, title, url, snippet, rank)
 CH_W = {            # 通道权重：直接给正文的源比只给标题的高
     "serper": 1.0, "tavily": 1.0, "fcs": 1.0, "fcdev": 1.0, "tf": 1.0,
     "exa": 1.0, "qianfan": 1.0, "fcres": 1.0,
-    "langsearch": 0.9, "parallel": 0.9, "youcom": 0.9, "anysearch": 1.0, "keenable": 1.0,
+    "langsearch": 0.9, "parallel": 0.9, "youcom": 0.9, "anysearch": 1.0, "keenable": 1.0, "monid": 1.0,
     "oalex": 0.8, "crossref": 0.8, "se": 0.8,
     "hn": 0.7,
     "jj": 0.6, "wiki": 0.6, "segfault": 0.6, "zhihu": 0.8, "zhihuall": 0.9, "zhihuhot": 0.4,

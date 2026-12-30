@@ -50,6 +50,7 @@ LIMITS = {
     "bili":        (None, 200),
     "youcom":      (None, 100),      # You.com 官方 Search API 免费档 100 次/天（2026-12-04 核实）
     "twitter":     (None, 100),
+    "monid":       (300, None),      # Monid 网关预充值余额：search1api $0.001/次，300/月 = 自设保守线（≈$0.30）
 }
 # 不限量、不记账的免 Key 通道（写在这里只为 budget 里提醒，别去 use 它们）
 # 2026-10-26 校正：剔除已投毒的 cn.bing、搜索已退役的 V2EX、已退役的博客园，
@@ -200,6 +201,7 @@ def price_str(svc):
 # 按次计费的通道：单价（美元/次）。只有这些会在 budget 里折算成钱。
 UNIT_PRICE_USD = {
     "youcom": 0.005,     # Web Search Standard $5/1K CALLS（官方 pricing，2026-12-04 核实）
+    "monid": 0.001,      # Monid 网关 → search1api /search $0.001/次（2026-12-30 实测）
 }
 # 月度花费警戒线（美元）。越过就提醒，不阻断。
 SPEND_WARN_USD = 20.0

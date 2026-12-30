@@ -121,6 +121,11 @@ CHANNELS = {
         cost="免费", caps=("综合",),
         hosts=("api.keenable.ai",), live=True,
         note="每月 10 万次免费（带 key）；无 key 走公共端点"),
+    "monid": dict(
+        required_keys=("MONID_API_KEY",), quota="monid",
+        cost="付费", caps=("综合",),
+        hosts=("api.monid.ai",), live=False,
+        note="Monid 网关 → search1api，按次付费 $0.001/次；deep 档"),
     "fcs": dict(
         required_keys=("FIRECRAWL_API_KEY",), quota="firecrawl",
         cost="限额", caps=("综合",),

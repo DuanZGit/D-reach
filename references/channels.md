@@ -138,6 +138,13 @@
 - **代价**：带 key 每月 10 万次免费，超额 $4/1,000 次（402 `insufficient_credits` 不重试）；无 key 按 IP 限速、不计费。不记 quota。
 - **别用它做**：把 `mode` 写成 `pro`/`realtime` 之外的值（400）。
 
+### `monid` Monid 网关 → search1api（付费，deep 档）
+- **接口**：`POST https://api.monid.ai/v1/run`，header `Authorization: Bearer $MONID_API_KEY`；body `{"provider":"search1api","endpoint":"/search","input":{"body":{...}}}`。结果在 `output.results[].{title,link,snippet,published_date}`。
+- **擅长**：一次请求复用 search1api 的搜索结果（中英都行，支持 `time_range` 和 `include_sites`/`exclude_sites`）；适合作为免费通道之外的一路补刀。
+- **不擅长**：按次付费，不是免费通道；不走默认底座/类别，只在 `--deep` 或 `--on monid` 时跑。
+- **代价**：$0.001/次（预充值余额扣减；余额不足 402 按凭据类挂起）；已记 quota（300 次/月保守线 ≈ $0.30）。
+- **别用它做**：把它放进默认底座或自动类别（会产生不可控付费）。
+
 ### `fcs` Firecrawl v2 Search · 全文搜索
 - **接口**：`POST https://api.firecrawl.dev/v2/search`；默认请求 8 条结果，显式 `--n` 可调整（v2 上限 100），读取 `data.web`。
 - **擅长**：结果质量高 —— 实测同时命中 GitHub issue、官方文档、论文 PDF、Reddit 讨论。适合「要几篇靠谱长文」的场景。
