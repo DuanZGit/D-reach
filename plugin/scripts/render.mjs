@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 本地 Playwright 渲染档（d_reach_fetch 兜底，browser-worker /render 复用）。用法：node render.mjs <url> [--allow-private] → 单行 JSON
+// 本地 Playwright 渲染（browser-worker /render 复用；d_reach_fetch 已不再内置该档）。用法：node render.mjs <url> [--allow-private] → 单行 JSON
 // {ok,text,html,chars,lines,avgLine,linkDen,finalUrl,httpStatus,ms,err}；html 截前 200KB。
 import { lookup } from "node:dns/promises";
 import { spawnSync } from "node:child_process";

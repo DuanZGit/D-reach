@@ -77,13 +77,14 @@ Installed as a pi extension, no need to read SKILL.md first:
 | Tool | What it does | Key args |
 | --- | --- | --- |
 | `d_reach` | Concurrent search, cross-source dedupe | `query`, `profile`(auto/quick/base/deep), `channels`, `detail` |
-| `d_reach_fetch` | Fetch one URL through an 11-tier fallback | `url`, `max_chars`, `find` (search stored full text), `id` (paging) |
+| `d_reach_fetch` | Fetch one URL through a 9-tier fallback | `url`, `max_chars`, `find` (search stored full text), `id` (paging) |
 | `d_reach_quota` | Quota and channel health | `refresh=true` also runs official calibration |
 | `d_reach_social` | Bilibili / Xiaohongshu / Twitter(X) login state, search, and fxtwitter post/article fetch | `platform`, `query` |
 | `d_reach_decide` | Typed verdicts grounded in web evidence | `state`, `questions`(choice/score/noul) |
 
-`d_reach_fetch` fallback chain: WeChat direct → cookie injection → curl → local Playwright →
+`d_reach_fetch` fallback chain: WeChat direct → cookie injection → curl →
 TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archive.today.
+Local browser rendering (Lightpanda / Chromium) lives in the browser stack (`browser read` / `browser render`); `d_reach_fetch` is the external fallback.
 The free tiers come first, paid ones last, and failures are classified
 (network / anti-bot / paywall / login wall) so you know whether retrying helps.
 
@@ -122,7 +123,7 @@ weaknesses are documented in [`references/channels.md`](https://github.com/DuanZ
 | Academic | OpenAlex, Crossref, Firecrawl Research Index |
 | Community and vertical | Xiaohongshu, Bilibili, Zhihu (site / web / hot / direct answer), Wikipedia |
 
-The eleven-tier fetch fallback (Jina Reader, BrightData, Playwright, Lightpanda, markdown.new,
+The nine-tier fetch fallback (TinyFish, Parallel, Jina Reader, BrightData, markdown.new,
 archive.today and others) lives inside `d_reach_fetch` and is not one of these
 <!-- AUTO:channels -->45<!-- /AUTO:channels --> search routes.
 

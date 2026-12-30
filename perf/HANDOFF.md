@@ -40,7 +40,7 @@ A1. **重定向协议绕过 + 校验失败被吞**（`plugin/index.ts` 的 `curl
 - `curlOnce` 没有 `--proto`/`--proto-redir` 限制，本机 curl 开着 `file`/`gopher`/`ftp`/`dict`。恶意站 `302 Location: file:///etc/passwd` 时，`curlFollow` 里对跳转目标的校验写成 `inspectTarget(next).catch(() => null)`，把 `BlockedTarget` 吞成 `null` 放行，curl 直接读本地文件，且 `http_code=000` 不触发 `>=400`，文件内容被当正文交给模型。
 - 修法：① `curlOnce` 加 `--proto =http,https`（凡是会跟随跳转的 curl 都要加，含 `viaJina`/`viaMarkdownNew`/`viaBrightdata` 等用 `-sL` 的远程档）；② 跳转目标校验**失败即拒绝**（fail-closed，抛 `BlockedTarget`），绝不能把校验异常当成放行；③ 只允许 http/https scheme 的跳转目标，非 http(s) 一律拒；④ 用 `--resolve <host>:<port>:<ip>` 把已校验的解析结果钉住，缩小 DNS rebinding 窗口；⑤ `EC_HOSTS` 判定改用已有的 `hostMatchesDomain()`，不要用 `endsWith`（`eviljd.com` 会误命中）。
 
-A2. **Playwright 事后拦截**（`plugin/index.ts` 的 `viaPlaywright` + `plugin/scripts/render.mjs`）
+A2. **Playwright 事后拦截**（历史：`viaPlaywright` 已随本地浏览器档移除，`plugin/scripts/render.mjs` 仍保留给 browser-worker 复用）
 - 现在是页面渲染完才校验 `finalUrl`，`render.mjs` 没有 `page.route()` 拦截器：公网页重定向或内嵌 `<iframe src="http://127.0.0.1:...">` 时，真实请求已经打到内网。
 - 修法：`render.mjs` 在 `newPage()` 后装 `page.route("**/*", ...)`，对每个请求 URL 做本机/内网/非 http(s) 判定并 `route.abort()`；`allow_private` 语义要传进去（只有显式 `allow_private: true` 才放行本机/内网，且仅限本机档）。保留事后 `finalUrl` 校验作为第二道。
 

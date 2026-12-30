@@ -13,14 +13,14 @@ BrightData / Jina / Firecrawl / browser_use。本机**没有注册 BrightData �
 | ① | 微信直连 | 免费 | `mp.weixin.qq.com/s/...`，见下节 |
 | ② | cookie 注入 | 免费 | 飞书 / 小红书等登录态站点 |
 | ③ | curl 直连 | 免费，0.1s | **默认起点**。桌面 UA + `--compressed` |
-| ④ | Lightpanda 本地渲染 | 免费，本地轻量浏览器 | curl 拿回空壳（正文靠 JS 渲染）；没装 lightpanda 就跳过 |
-| ⑤ | Playwright 本地渲染 | 免费，1.5s | Lightpanda 过不去时的完整浏览器渲染 |
-| ⑥ | TinyFish fetch | 免费额度 | 本地渲染也失败时的托管渲染 |
-| ⑦ | Parallel fetch | 免费无 key | ⑥ 拿不到时的第二家托管抽取（索引不同，一家抽不出另一家可能行） |
-| ⑧ | Jina Reader | 免费无 key（20 RPM） | 零配置兜底 |
-| ⑨ | markdown.new | 免费无 key | Jina 限流或欠费时的等价备选 |
-| ⑩ | BrightData | 5000 次/月 | 真反爬站 |
-| ⑪ | archive.today | 免费 | 公开存档兜底（本机这条出站不通，见下） |
+| ④ | TinyFish fetch | 免费额度 | curl 拿不到 JS 正文时的托管渲染 |
+| ⑤ | Parallel fetch | 免费无 key | ④ 拿不到时的第二家托管抽取（索引不同，一家抽不出另一家可能行） |
+| ⑥ | Jina Reader | 免费无 key（20 RPM） | 零配置兜底 |
+| ⑦ | markdown.new | 免费无 key | Jina 限流或欠费时的等价备选 |
+| ⑧ | BrightData | 5000 次/月 | 真反爬站 |
+| ⑨ | archive.today | 免费 | 公开存档兜底（本机这条出站不通，见下） |
+
+本地浏览器渲染（Lightpanda / Chromium）已从 `d_reach_fetch` 拆出：公开页先用 `browser read`（HTTP → Lightpanda → Chromium），需要完整浏览器时用 `browser render`；下面的 `render.mjs` 模板仍可用，`browser-worker` 也复用它。`d_reach_fetch` 只保留外援档。
 
 ③ 的模板：
 
@@ -33,7 +33,7 @@ curl -sL --compressed --max-time 25 -A "$UA" \
 # 先看状态码和 content-type 再决定怎么读：429/503 停手，application/pdf 走 pymupdf，image/* 直接放弃
 ```
 
-⑤ 的模板（需要 node + playwright；没装就跳过这档）：
+本地浏览器渲染模板（`browser render` / `render.mjs`；d-reach 不再内置该档）：
 
 ```bash
 node "$SKILLS/d-reach/plugin/scripts/render.mjs" "$URL"
@@ -45,7 +45,7 @@ node "$SKILLS/d-reach/plugin/scripts/render.mjs" "$URL"
 `<noscript>` 在真浏览器里是没意义的，渲染前要整块删掉 —— 脚本启用时浏览器把它当原始文本，
 innerText 会把里面的整段 JS 吐出来（实测淘宝搜索页吐了 4 万字 JS 冒充正文）。
 
-装了 pi 插件就直接 `d_reach_fetch`，上面十一档和判据它内部都做了，不用手写。
+装了 pi 插件就直接 `d_reach_fetch`，上面九档和判据它内部都做了，不用手写。公开页正文抓取优先 `browser read`，本地浏览器渲染不在 `d_reach_fetch` 内。
 
 ## markdown.new（Jina 的等价备选）
 
@@ -194,7 +194,7 @@ curl -sL -A "$UA" -H "Cookie: $CK" "https://xxx.feishu.cn/docx/xxx"
 | 付费墙 | 订阅/会员才给全文 | 别硬绕；问用户要不要公开存档的版本 |
 | 限流/429 | 服务端明说「太快了」 | **立即停手**，等 `Retry-After` 再说；换通道/换域名都没用 |
 | 重定向环 | 页面把自己重定向回自己 | 别重试，先看原始链接是不是坏了 |
-| 站点太慢 | curl 和本地浏览器都超时 | 别继续跑限额通道（实测救不回来，只烧额度）；换时段再试 |
+| 站点太慢 | curl 和后续档都超时 | 别继续跑限额通道（实测救不回来，只烧额度）；换时段再试 |
 | 解析不出 | 拿到了但提取失败 | 换解析通道（TinyFish 真渲染 / Jina） |
 
 另有两种「不是失败、是不该抓」的短路：`不是网页正文`（PDF 无文字层 / 图片 / 二进制直链）
@@ -243,7 +243,7 @@ for e in feedparser.parse('FEED_URL').entries[:5]:
 **JSONP**（`cb({...});` 包一层函数调用）要先把外层剥掉再按 JSON 解析 ——
 跨域接口常见，不剥就只能当网页处理，然后被标签清洗和字符数判据全部判死。
 
-**iframe 内嵌正文**（老政府站、招聘站、文档预览）：Playwright 档会遍历子框架取正文，
+**iframe 内嵌正文**（老政府站、招聘站、文档预览）：浏览器渲染（`browser render` / `render.mjs`）会遍历子框架取正文，
 主文档只有导航时自动拼接。curl 档看不到 iframe 里的内容，这种站必须走渲染档。
 
 **同样是「正文不在主文档里」的还有四种**，都要走渲染档：
@@ -270,7 +270,7 @@ for e in feedparser.parse('FEED_URL').entries[:5]:
 | 4 | **JS 源码冒充正文** | 符号密度异常高，出现 `function(`、`!function(e)` | 淘宝子框架 15 万字 bundle |
 | 5 | **抓取方自报空壳** | 正文里有 `maybe not yet fully loaded`、`cached snapshot` | Jina 对纯 JS 页返回 526 字符 + 这句 |
 | 6 | **扫描件 PDF** | PDF 有页数但抽不出文字 | arxiv 论文没事，扫描件必须报「需 OCR」 |
-| 7 | **目标页本身就是 404** | 抓取方返回的 HTTP 状态码是 404/410，正文却是正常中文 | example.com 的 404 路径被 Playwright 渲染出 917 字正常文本 |
+| 7 | **目标页本身就是 404** | 抓取方返回的 HTTP 状态码是 404/410，正文却是正常中文 | example.com 的 404 路径被浏览器渲染出 917 字正常文本 |
 
 **电商页另外加一条**：淘宝/天猫/京东的列表页和详情页有商品就一定有价格符号（`¥` / `￥`）。
 只剩导航 + 「加载中...」而没有价格时，就是空壳，不管字符数多长。

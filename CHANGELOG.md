@@ -4,6 +4,11 @@
 
 当前版本：`1.1.5`
 
+## 未发布
+
+- chore(agents): 补仓库改动同步 README 规则 (9da82cf)
+- docs(readme): 统一通道与抓取档口径，补零 Key 通道表 (c0cf88f)
+
 ## 1.1.5 — 2026-12-30
 
 - feat(channels): monid 接入全部 29 个免费 sft 端点（--monid-tool 选择器） (d5b0f40)

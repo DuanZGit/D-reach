@@ -21,8 +21,8 @@ upstream:
 
 > **pi 用户**：本技能另有一个插件版（`plugin/index.ts`），五个工具已做成原生入口：
 > `d_reach`（检索，auto/quick/base/deep 四档；实际请求数受默认启用清单影响）、
-> `d_reach_fetch`（抓 URL，十一档自动降级：微信直连 → cookie 注入 → curl → **Lightpanda 本地渲染** → **Playwright 本地渲染** →
-> TinyFish → Parallel fetch → Jina → markdown.new → BrightData → archive.today）、
+> `d_reach_fetch`（抓 URL，九档自动降级：微信直连 → cookie 注入 → curl →
+> TinyFish → Parallel fetch → Jina → markdown.new → BrightData → archive.today；本地浏览器渲染走 `browser read` / `browser render`）、
 > `d_reach_quota`（额度+健康）、`d_reach_social`（B站/国内版 XHS/Twitter(X) 登录态体检与搜索；X 帖子链接/ID 走 fxtwitter 免登录抓正文与长文）、`d_reach_decide`（基于网页证据的类型化判断）。**装了插件时优先用工具，不必读本文件**；没装就用下面的命令。
 >
 > **路径约定**：本文件里 `$SKILLS` = 技能根目录。执行前先解析：
@@ -480,7 +480,7 @@ BrightData 真实用量可对账：`curl -s -H "Authorization: Bearer $BRIGHTDAT
 | [references/channels.md](references/channels.md) | **各通道逐个写清擅长/不擅长/代价/别用它做什么** —— 规则没命中时照着它选 `channels` |
 | [references/cn-reach.md](references/cn-reach.md) | **国内网络环境实测通道总表**（可达/不可达 + 替代链 + 细分路由）——选路前先看它 |
 | [references/search.md](references/search.md) | 搜索通道完整参数、**查询改写矩阵与分档调用序列** |
-| [references/scrape.md](references/scrape.md) | 抓取 / 网页阅读 / 公众号 / RSS / **抓取十一档顺序与「假成功的六种形态」** |
+| [references/scrape.md](references/scrape.md) | 抓取 / 网页阅读 / 公众号 / RSS / **抓取九档顺序与「假成功的六种形态」** |
 | [references/social.md](references/social.md) | 微博 / V2EX / Reddit / 公众号 / 豆瓣 / 知乎 |
 | [references/dev.md](references/dev.md) | gh CLI / DeepWiki / StackExchange / 掘金 完整用法 |
 | [references/video.md](references/video.md) | YouTube / B站 / 播客字幕 |

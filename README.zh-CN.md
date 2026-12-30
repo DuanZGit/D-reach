@@ -76,13 +76,14 @@ bash scripts/fanout.sh "ollama vs vllm" --deep   # 深调研：加论文/语义/
 | 工具 | 干什么 | 关键参数 |
 | --- | --- | --- |
 | `d_reach` | 并发检索，跨源去重合并 | `query`、`profile`(auto/quick/base/deep)、`channels`、`detail` |
-| `d_reach_fetch` | 抓单个 URL，十一档降级 | `url`、`max_chars`、`find`（在已存全文里搜）、`id`（翻页） |
+| `d_reach_fetch` | 抓单个 URL，九档降级 | `url`、`max_chars`、`find`（在已存全文里搜）、`id`（翻页） |
 | `d_reach_quota` | 额度与通道健康 | `refresh=true` 顺带跑官方校准 |
 | `d_reach_social` | B站 / 小红书 / X(Twitter) 登录态、搜索与 fxtwitter 帖子/长文抓取 | `platform`、`query` |
 | `d_reach_decide` | 用网页证据做类型化判断 | `state`、`questions`(choice/score/noul) |
 
-`d_reach_fetch` 的降级链：微信直连 → cookie 注入 → curl → Playwright 本地渲染 →
+`d_reach_fetch` 的降级链：微信直连 → cookie 注入 → curl →
 TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archive.today。
+本地浏览器渲染（Lightpanda / Chromium）走 browser 栈（`browser read` / `browser render`），`d_reach_fetch` 只保留外援档。
 前几档免费，付费档排在后面，而且失败会按网络/反爬/付费墙/登录墙分类告诉你该不该重试。
 
 ## 分级路由
@@ -117,7 +118,7 @@ TinyFish → Parallel → Jina Reader → markdown.new → BrightData → archiv
 | 学术 | OpenAlex、Crossref、Firecrawl Research Index |
 | 社区与垂直 | 小红书、B站、知乎（站内/全网/热榜/直答）、Wikipedia |
 
-抓取侧的十一档降级（Lightpanda、Jina Reader、BrightData、Playwright、markdown.new、archive.today 等）
+抓取侧的九档降级（TinyFish、Parallel、Jina Reader、BrightData、markdown.new、archive.today 等）
 是 `d_reach_fetch` 内部的通路，不占这 <!-- AUTO:channels -->45<!-- /AUTO:channels --> 条搜索路由。
 
 ## 额度
