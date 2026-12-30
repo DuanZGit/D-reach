@@ -2,10 +2,12 @@
 
 由 `scripts/sync-readme.mjs` 从 git 历史自动生成，不要手改。
 
-当前版本：`1.1.5`
+当前版本：`1.1.6`
 
-## 未发布
+## 1.1.6 — 2026-12-30
 
+- fix(release): 包描述通道数改从 README 自动取值 (7ea42f0)
+- docs(changelog): 补未发布提交记录 (5136d0b)
 - docs(release): 更新包描述为九档抓取 (cff48e0)
 - refactor(fetch): 移除 d-reach 本地浏览器渲染档 (538341b)
 - chore(agents): 补仓库改动同步 README 规则 (9da82cf)
