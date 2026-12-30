@@ -212,7 +212,7 @@ const CHANNEL_MENU: [string, string][] = [
   ["youcom", "通用快搜（按需；配 YOU_API_KEY 走官方付费 REST / 无 key 兜底 MCP）"],
   ["anysearch", "垂直专库（法律/医疗/金融）"],
   ["keenable", "Keenable 语义索引（每月 10 万次免费，无 key 走公共端点）"],
-  ["monid", "Monid 网关搜索 — 默认 sft 免费社媒搜索（$0，200/天；付费 search1api 需 --paid，deep 档）"],
+  ["monid", "Monid 网关 — 免费 sft 社媒 29 个端点（$0，200/天；monid_tool 选端点；付费 search1api 需 --paid，deep 档）"],
   ["weibo", "微博 — 公开搜索/主页（deep 档，自研免费层）"],
   ["douyin", "抖音 — 热榜/公开页（deep 档，自研免费层）"],
   ["kuaishou", "快手 — 精选/发现流（deep 档，自研免费层）"],
@@ -870,6 +870,9 @@ interface FanoutOptions {
   signal?: AbortSignal;
   recency?: string;
   domains?: string[];
+  monidTool?: string;
+  monidArgs?: string;
+  monidPaid?: boolean;
 }
 
 async function runFanout(
@@ -895,6 +898,9 @@ async function runFanout(
     signal,
     recency,
     domains,
+    monidTool,
+    monidArgs,
+    monidPaid,
   } = opts;
   if (signal?.aborted) throw abortedError();
   const args = [FANOUT, query];
@@ -976,6 +982,9 @@ async function runFanout(
   // b3 时间/站点过滤：接口形状与 fanout.sh 约定为 --recency <值>、--domains "a.com,-b.com"
   if (recency) args.push("--recency", recency);
   if (domains?.length) args.push("--domains", domains.join(","));
+  if (monidTool) args.push("--monid-tool", monidTool);
+  if (monidArgs) args.push("--monid-args", monidArgs);
+  if (monidPaid) args.push("--paid");
   if (signal?.aborted) throw abortedError();
 
   const t0 = Date.now();
@@ -1040,6 +1049,9 @@ function searchCacheKey(parts: {
   recency?: string;
   domains?: string[];
   detail?: string;
+  monidTool?: string;
+  monidArgs?: string;
+  monidPaid?: boolean;
 }): string {
   const norm = {
     v: 1,
@@ -1060,6 +1072,9 @@ function searchCacheKey(parts: {
       .sort()
       .join(","),
     detail: parts.detail ?? "brief",
+    monidTool: parts.monidTool ?? "",
+    monidArgs: parts.monidArgs ?? "",
+    monidPaid: Boolean(parts.monidPaid),
   };
   return createHash("sha256").update(JSON.stringify(norm)).digest("hex").slice(0, 16);
 }
@@ -3762,7 +3777,14 @@ const searchTool = defineTool({
     "执行纪律：一次铺开并发跑（串行单路再补查是浪费轮次），铺开结果出来前不下结论；" +
     "❌ 通道失败 ≠ 搜不到，要区分工程问题和事实结论。" +
     "quick 选 3 路候选；base 有 23 条注册路由；deep 有 44 条注册路由。实际请求数受 fanout-defaults.json 的正向清单影响。返回精简摘要，完整来源写到 details.file。" +
-    "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
+    "缓存：同参数（query/profile/channels/zh/en/recency/domains/detail/monid_tool/monid_args/monid_paid）15 分钟内直接复用上次结果，不重跑 fanout 也不调模型改写；传 fresh=true 强制重搜。" +
+    "Monid 免费端点：channels='monid' 时默认按 query 平台关键词选免费社媒搜索（$0，200/天）；也可用 monid_tool 指定 29 个免费端点之一：" +
+    "ig_profile / ig_posts / ig_reels / ig_comments / li_search / li_enrich / people_enrich / people_search / " +
+    "reddit_search / reddit_subreddit / reddit_post / reddit_comments / reddit_user / " +
+    "tiktok_search / tiktok_videos / tiktok_video / tiktok_comments / tiktok_profile / tiktok_transcript / " +
+    "x_search / x_profile / x_replies / x_followers / " +
+    "youtube_search / youtube_video / youtube_comments / youtube_channel / youtube_channel_videos / youtube_transcript；" +
+    "monid_args 传 JSON 对象覆盖端点请求字段（如 {\"sort\":\"new\"}）；传 monid_tool 时自动限定只跑 monid。付费 search1api 不会自动触发；只有用户明确要求付费搜索时传 monid_paid=true（$0.001/次）。" +
     "时间与站点过滤：recency=day/week/month/year 限定时间范围；domains 是站点名单，如 ['github.com','-pinterest.com']，无前缀=只要这些站，- 前缀=排除。",
   parameters: Type.Object({
     query: Type.String({ description: "检索词，中英文均可" }),
@@ -3826,6 +3848,30 @@ const searchTool = defineTool({
           "无前缀=只保留这些站（如 'github.com'）；- 前缀=排除（如 '-pinterest.com'）。传给 fanout.sh --domains",
       }),
     ),
+    monid_tool: Type.Optional(
+      Type.String({
+        description:
+          "可选：Monid 免费 sft 端点选择器（自动限定 channels=monid，$0，共享 200/天）。" +
+          "可选值：ig_profile/ig_posts/ig_reels/ig_comments, li_search/li_enrich, people_enrich/people_search, " +
+          "reddit_search/reddit_subreddit/reddit_post/reddit_comments/reddit_user, " +
+          "tiktok_search/tiktok_videos/tiktok_video/tiktok_comments/tiktok_profile/tiktok_transcript, " +
+          "x_search/x_profile/x_replies/x_followers, " +
+          "youtube_search/youtube_video/youtube_comments/youtube_channel/youtube_channel_videos/youtube_transcript。" +
+          "不传时按 query 平台关键词选免费搜索端点。query 对搜索类端点=检索词，对资料/内容类端点=handle/URL/ID。",
+      }),
+    ),
+    monid_args: Type.Optional(
+      Type.Any({
+        description:
+          "可选：JSON 对象（或对象字符串），覆盖/补充 Monid 端点请求 body 字段，如 {\"sort\":\"new\",\"postedWithin\":\"this-week\"} 或 linkedin 的 {\"company\":\"OpenAI\"}",
+      }),
+    ),
+    monid_paid: Type.Optional(
+      Type.Boolean({
+        description:
+          "可选：仅当用户明确要求付费搜索时传 true，Monid 改走 search1api 付费搜索（$0.001/次，默认 false 免费）；与 monid_tool 同传时免费端点优先。默认永远不要传 true。",
+      }),
+    ),
   }),
 
   async execute(_id, params, signal, _onUpdate, ctx) {
@@ -3867,15 +3913,48 @@ const searchTool = defineTool({
         isError: true,
       };
     const detail = params.detail === "full" ? "full" : "brief";
+    const MONID_TOOLS = [
+      "ig_profile", "ig_posts", "ig_reels", "ig_comments",
+      "li_search", "li_enrich", "people_enrich", "people_search",
+      "reddit_search", "reddit_subreddit", "reddit_post", "reddit_comments", "reddit_user",
+      "tiktok_search", "tiktok_videos", "tiktok_video", "tiktok_comments", "tiktok_profile", "tiktok_transcript",
+      "x_search", "x_profile", "x_replies", "x_followers",
+      "youtube_search", "youtube_video", "youtube_comments", "youtube_channel", "youtube_channel_videos", "youtube_transcript",
+    ];
+    const monidTool = String(params.monid_tool ?? "").trim();
+    const monidPaid = Boolean(params.monid_paid);
+    if (monidTool && !MONID_TOOLS.includes(monidTool))
+      return {
+        content: [{ type: "text", text: `未知 monid_tool：${monidTool}；可选值：${MONID_TOOLS.join(", ")}` }],
+        isError: true,
+      };
+    let monidArgsJson = "";
+    if (params.monid_args !== undefined && params.monid_args !== null && params.monid_args !== "") {
+      let obj: unknown = params.monid_args;
+      if (typeof obj === "string") {
+        try {
+          obj = JSON.parse(obj);
+        } catch {
+          return { content: [{ type: "text", text: "monid_args 必须是 JSON 对象" }], isError: true };
+        }
+      }
+      if (!obj || typeof obj !== "object" || Array.isArray(obj))
+        return { content: [{ type: "text", text: "monid_args 必须是 JSON 对象" }], isError: true };
+      monidArgsJson = JSON.stringify(obj);
+    }
+    const channels = params.channels ?? (monidTool || monidPaid ? "monid" : "");
     const cacheKey = searchCacheKey({
       query,
       profile,
-      channels: params.channels ?? "",
+      channels,
       zh: params.zh,
       en: params.en,
       recency,
       domains,
       detail,
+      monidTool,
+      monidArgs: monidArgsJson,
+      monidPaid,
     });
     const perChannel = detail === "full" ? 8 : profile === "quick" ? 3 : 2;
     const tTotal = Date.now();
@@ -3923,7 +4002,7 @@ const searchTool = defineTool({
         query,
         profile,
         {
-          channels: params.channels ?? "",
+          channels,
           source: sourceTag(ctx),
           ctx,
           resultLimit: detail === "full" ? 8 : undefined,
@@ -3931,6 +4010,9 @@ const searchTool = defineTool({
           signal,
           recency,
           domains,
+          monidTool,
+          monidArgs: monidArgsJson || undefined,
+          monidPaid,
         },
       );
       const parsed = parseFanout(md);
@@ -3949,7 +4031,7 @@ const searchTool = defineTool({
         "oalex,crossref 学术元数据 / langsearch 时效 / exa 英文语义 / " +
         "fcres 论文全文 / serper Google(本地生活/电商) / fcs Firecrawl v2 Search / wiki 维基百科 / " +
         "tavily 全网正文摘录(免key) / parallel 语义(免key) / youcom 快搜(按需/有key付费REST/无key兜底MCP) / " +
-        "anysearch 垂直专库 / keenable 语义索引 / monid 免费社媒搜索(付费 search1api 需 --paid) / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
+        "anysearch 垂直专库 / keenable 语义索引 / monid 免费社媒搜索(29 端点用 monid_tool，付费 search1api 用 monid_paid=true) / gh GitHub 仓库 / xhs 国内版小红书 / bili B站 / " +
         "weibo,douyin,kuaishou 微博抖音快手 / wechat,wchannels 公众号视频号 / " +
         "youtube,reddit,x,tiktok,linkedin,instagram,facebook,threads 海外平台 / weibohot,douyinhot,kuaishouhot 热榜";
       const head =

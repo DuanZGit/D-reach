@@ -11,6 +11,8 @@
 #   fanout.sh "<query>" --n 8        # 每路最多列几条（默认 5）
 #   fanout.sh "<query>" --on hn,oalex # 本轮白名单
 #   fanout.sh "<query>" --on monid --paid   # 显式启用 monid 的 search1api 付费搜索（默认走 sft 免费端点）
+#   fanout.sh "<query>" --on monid --monid-tool youtube_search   # 指定 monid 免费 sft 端点（29 个之一）
+#   fanout.sh "<query>" --on monid --monid-tool li_search --monid-args '{"company":"OpenAI"}'  # 覆盖端点请求字段
 #   fanout.sh "<query>" --recency week        # 只要最近一周（day|week|month|year）
 #   fanout.sh "<query>" --domains "a.com,-b.a.com"  # 站内/排除（无前缀=只要这些站，- 前缀=排除）
 #   fanout.sh --list                 # 列出通道与默认启用状态
@@ -93,6 +95,7 @@ KNOWN="$BASE_CHANNELS $DEEP_CHANNELS"
 # ---------- 参数 ----------
 Q=""; ENQ=""; ZHQ=""; DEEP=0; N=5; N_SET=0; ON=""; DEFAULT_DISABLED=""; ON_SET=0; FORCE=0
 RECENCY=""; DOMAINS=""; PAID="${D_REACH_MONID_PAID:-0}"
+MONID_TOOL="${D_REACH_MONID_TOOL:-}"; MONID_ARGS="${D_REACH_MONID_ARGS:-}"
 LIST=0; LIST_FORMAT=table
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -100,6 +103,8 @@ while [ $# -gt 0 ]; do
     --n) shift; N="${1:-5}"; N_SET=1 ;;
     --on) shift; ON="${1:-}"; ON_SET=1 ;;
     --paid) PAID=1 ;;   # 仅 monid：显式走 search1api 付费搜索（$0.001/次），默认免费 sft
+    --monid-tool) shift; MONID_TOOL="${1:-}" ;;   # monid 免费 sft 端点选择器（29 个之一），见 f_monid
+    --monid-args) shift; MONID_ARGS="${1:-}" ;;   # JSON 对象，覆盖 monid 端点请求 body 字段
     --en) shift; ENQ="${1:-}" ;;   # 英文检索词：LLM 把 query 译好后传进来，英文通道用它
     --zh) shift; ZHQ="${1:-}" ;;   # 中文检索词：同上，中文通道用它；--zh 与 --en 不同时，通用网页通道中英各查一遍
     --force) FORCE=1 ;;   # 忽略健康状态，强制跑（调试/复检用）
@@ -113,7 +118,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-export D_REACH_MONID_PAID="$PAID"
+export D_REACH_MONID_PAID="$PAID" D_REACH_MONID_TOOL="$MONID_TOOL" D_REACH_MONID_ARGS="$MONID_ARGS"
 if [ "$LIST" = "1" ]; then
   # 永远走 python route_config.py：类别表（CATEGORIES）只在那一份维护，
   # Rust 侧 route-config 没有类别输出。插件对 --list --json 有 30s 缓存，这点耗时无感。
@@ -123,11 +128,18 @@ if [ "$LIST" = "1" ]; then
 fi
 ENQ="${ENQ:-$Q}"   # 没给 --en 时英文通道退回原 query，行为与改动前一致
 ZHQ="${ZHQ:-$Q}"   # 没给 --zh 时中文通道退回原 query
-if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--zh \"<中文>\"] [--en \"<english>\"] [--recency day|week|month|year] [--domains \"a.com,-b.com\"]"; exit 2; fi
+if [ -z "$Q" ]; then echo "usage: fanout.sh \"<query>\" [--deep] [--n N] [--on chans] [--zh \"<中文>\"] [--en \"<english>\"] [--recency day|week|month|year] [--domains \"a.com,-b.com\"] [--monid-tool <端点>] [--monid-args '<json>'] [--paid]"; exit 2; fi
 case "$RECENCY" in
   ""|day|week|month|year) ;;
   *) echo "[fanout] --recency 只能是 day|week|month|year" >&2; exit 2 ;;
 esac
+case "$MONID_TOOL" in
+  ""|ig_profile|ig_posts|ig_reels|ig_comments|li_search|li_enrich|people_enrich|people_search|reddit_search|reddit_subreddit|reddit_post|reddit_comments|reddit_user|tiktok_search|tiktok_videos|tiktok_video|tiktok_comments|tiktok_profile|tiktok_transcript|x_search|x_profile|x_replies|x_followers|youtube_search|youtube_video|youtube_comments|youtube_channel|youtube_channel_videos|youtube_transcript) ;;
+  *) echo "[fanout] 未知 --monid-tool：$MONID_TOOL" >&2; exit 2 ;;
+esac
+if [ -n "$MONID_ARGS" ]; then
+  python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d,dict)' "$MONID_ARGS" 2>/dev/null || { echo "[fanout] --monid-args 必须是 JSON 对象（如 {\"sort\":\"new\"}）" >&2; exit 2; }
+fi
 
 # 时间/网站过滤：原生支持的通道走各家 API 参数，其余在 python 合并阶段按 URL 主机名本地过滤。
 # Serper 用 tbs=qdr:d/w/m/y；Brave 用 freshness=pd/pw/pm/py；Tavily/Exa/LangSearch 在各自 JSON body 里传。
@@ -296,7 +308,7 @@ gate() {
     return 0   # TinyFish search $0.00/次 → 不走 quota 记账
   elif [ "$svc" = "monid" ]; then
     MONID_KEY=$(sh "$DIR/load_key.sh" MONID_API_KEY https://monid.ai 2>/dev/null) || { echo "key" > "$TMP/skip.$svc"; return 1; }
-    if [ "${D_REACH_MONID_PAID:-0}" != "1" ]; then
+    if [ "${D_REACH_MONID_PAID:-0}" != "1" ] || [ -n "${D_REACH_MONID_TOOL:-}" ]; then
       # 默认免费 sft 端点：共享 50/时、200/天（这里按 200/天记账，00:00 UTC 重置）
       quota_run check monid_free "$quota_n" >/dev/null 2>&1; _mqrc=$?
       if [ "$_mqrc" = "1" ]; then echo "quota" > "$TMP/skip.monid"; return 1; fi
@@ -822,50 +834,187 @@ f_zhida() {   # 知乎直答（OpenAI 兼容 /v1/chat/completions）：AI 摘要
     -H 'Content-Type: application/json' -d "$_zbody" \
     -o "$TMP/zhida.json" -w '%{http_code}' > "$TMP/zhida.http" 2>/dev/null
 }
-f_monid() {   # Monid 网关：默认 sft 免费社媒搜索（$0，共享 200/天）；显式 --paid/D_REACH_MONID_PAID=1 才走 search1api 付费（$0.001/次）
+f_monid() {   # Monid 网关：默认 sft 免费社媒工具（$0，共享 200/天，29 个端点按 --monid-tool 选择）；显式 --paid/D_REACH_MONID_PAID=1 且未指定工具才走 search1api 付费（$0.001/次）
   gate monid || return 0
   _mlim=8; [ "$N_SET" = "1" ] && _mlim="$N"
   [ "$_mlim" -lt 1 ] && _mlim=1; [ "$_mlim" -gt 10 ] && _mlim=10
-  if [ "${D_REACH_MONID_PAID:-0}" = "1" ]; then
+  if [ "${D_REACH_MONID_PAID:-0}" = "1" ] && [ -z "$MONID_TOOL" ]; then
     if has_cjk "$Q"; then _mlang="zh-CN"; else _mlang="en"; fi
     _mbody=$( _b="{\"provider\":\"search1api\",\"endpoint\":\"/search\",\"input\":{\"body\":{\"query\":\"$(json_esc "$Q")\",\"max_results\":$_mlim,\"language\":\"$_mlang\""
       case "$RECENCY" in day|week|month|year) _b="$_b,\"time_range\":\"$RECENCY\"" ;; esac
       [ -n "$D_REACH_INC_JSON" ] && [ "$D_REACH_INC_JSON" != "[]" ] && _b="$_b,\"include_sites\":$D_REACH_INC_JSON"
       [ -n "$D_REACH_EXC_JSON" ] && [ "$D_REACH_EXC_JSON" != "[]" ] && _b="$_b,\"exclude_sites\":$D_REACH_EXC_JSON"
       printf '%s}}}' "$_b" )
+    printf 'paid' > "$TMP/monid.tool"
     _mcharge="monid"
   else
-    # 免费 sft 端点：按 query/域名里的平台关键词选搜索端点；没有线索时默认 reddit
-    _mhint=$(printf '%s %s' "$Q" "$DOMAINS" | tr 'A-Z' 'a-z')
-    _mplat="reddit"; _mep="/free/reddit/search"; _mq="$ENQ"
-    case "$_mhint" in
-      *tiktok*) _mplat="tiktok"; _mep="/free/tiktok/search"; _mq="$Q" ;;
-      *youtube*|*youtu.be*) _mplat="youtube"; _mep="/free/youtube/search"; _mq="$Q" ;;
-      *twitter*|*x.com*|*" x "*) _mplat="x"; _mep="/free/x/search"; _mq="$ENQ" ;;
-      *linkedin*) _mplat="linkedin"; _mep="/free/linkedin/search"; _mq="$ENQ" ;;
-      *reddit*|*redd.it*) _mplat="reddit"; _mep="/free/reddit/search"; _mq="$ENQ" ;;
-    esac
-    if [ "$_mplat" = "linkedin" ]; then
-      _mbody="{\"provider\":\"sft\",\"endpoint\":\"$_mep\",\"input\":{\"body\":{\"keywords\":\"$(json_esc "$_mq")\",\"limit\":$_mlim}}}"
-    else
-      _mb="{\"provider\":\"sft\",\"endpoint\":\"$_mep\",\"input\":{\"body\":{\"query\":\"$(json_esc "$_mq")\",\"limit\":$_mlim"
-      case "$_mplat:$RECENCY" in
-        reddit:day) _mb="$_mb,\"postedWithin\":\"yesterday\"" ;;
-        reddit:week) _mb="$_mb,\"postedWithin\":\"this-week\"" ;;
-        reddit:month) _mb="$_mb,\"postedWithin\":\"this-month\"" ;;
-        reddit:year) _mb="$_mb,\"postedWithin\":\"this-year\"" ;;
-        tiktok:day) _mb="$_mb,\"postedWithin\":\"yesterday\"" ;;
-        tiktok:week) _mb="$_mb,\"postedWithin\":\"this-week\"" ;;
-        tiktok:month) _mb="$_mb,\"postedWithin\":\"this-month\"" ;;
-        tiktok:year) _mb="$_mb,\"postedWithin\":\"last-6-months\"" ;;
-      esac
-      _mbody="$_mb}}}"
-    fi
+    # 免费 sft 端点：未指定 --monid-tool 时按 query/域名里的平台关键词选搜索端点（默认 reddit）；
+    # 指定工具时由下面的映射决定目标字段，--monid-args JSON 覆盖/补充任意可选字段。
+    _mbody=$(MONID_TOOL="$MONID_TOOL" MONID_Q="$Q" MONID_ENQ="$ENQ" MONID_RECENCY="$RECENCY" \
+      MONID_DOMAINS="$DOMAINS" MONID_N="$N" MONID_N_SET="$N_SET" MONID_ARGS="$MONID_ARGS" \
+      MONID_TOOLFILE="$TMP/monid.tool" python3 - <<'PYMON'
+import json, os, re, sys
+
+tool = os.environ.get("MONID_TOOL", "").strip()
+q = os.environ.get("MONID_Q", "")
+enq = os.environ.get("MONID_ENQ", "") or q
+rec = os.environ.get("MONID_RECENCY", "")
+doms = os.environ.get("MONID_DOMAINS", "")
+
+if not tool:
+    hint = (q + " " + doms).lower()
+    if "tiktok" in hint:
+        tool = "tiktok_search"
+    elif "youtube" in hint or "youtu.be" in hint:
+        tool = "youtube_search"
+    elif "twitter" in hint or "x.com" in hint or " x " in hint:
+        tool = "x_search"
+    elif "linkedin" in hint:
+        tool = "li_search"
+    elif "reddit" in hint or "redd.it" in hint:
+        tool = "reddit_search"
+    else:
+        tool = "reddit_search"
+
+MAP = {
+    "ig_profile": ("/free/instagram/profile", "handle", "target"),
+    "ig_posts": ("/free/instagram/posts", "handle", "target"),
+    "ig_reels": ("/free/instagram/reels", "handle", "target"),
+    "ig_comments": ("/free/instagram/comments", "post", "target"),
+    "li_search": ("/free/linkedin/search", "keywords", "search"),
+    "li_enrich": ("/free/linkedin/enrich", "url", "target"),
+    "people_enrich": ("/free/people/enrich", None, "target"),
+    "people_search": ("/free/people/search-by-description", "description", "search"),
+    "reddit_search": ("/free/reddit/search", "query", "search"),
+    "reddit_subreddit": ("/free/reddit/subreddit-posts", "subreddit", "target"),
+    "reddit_post": ("/free/reddit/post", "post", "target"),
+    "reddit_comments": ("/free/reddit/comments", "post", "target"),
+    "reddit_user": ("/free/reddit/user", "handle", "target"),
+    "tiktok_search": ("/free/tiktok/search", "query", "search"),
+    "tiktok_videos": ("/free/tiktok/videos", "handle", "target"),
+    "tiktok_video": ("/free/tiktok/video", "video", "target"),
+    "tiktok_comments": ("/free/tiktok/comments", "video", "target"),
+    "tiktok_profile": ("/free/tiktok/profile", "handle", "target"),
+    "tiktok_transcript": ("/free/tiktok/transcript", "video", "target"),
+    "x_search": ("/free/x/search", "query", "search"),
+    "x_profile": ("/free/x/profile", "handle", "target"),
+    "x_replies": ("/free/x/replies", "post", "target"),
+    "x_followers": ("/free/x/followers", "handle", "target"),
+    "youtube_search": ("/free/youtube/search", "query", "search"),
+    "youtube_video": ("/free/youtube/video", "video", "target"),
+    "youtube_comments": ("/free/youtube/comments", "video", "target"),
+    "youtube_channel": ("/free/youtube/channel", "channel", "target"),
+    "youtube_channel_videos": ("/free/youtube/channel-videos", "channel", "target"),
+    "youtube_transcript": ("/free/youtube/transcript", "video", "target"),
+}
+MAXLIM = {
+    "ig_posts": 36, "ig_reels": 12, "ig_comments": 50,
+    "li_search": 10, "people_search": 10,
+    "reddit_search": 25, "reddit_subreddit": 25, "reddit_comments": 25,
+    "tiktok_search": 20, "tiktok_videos": 10, "tiktok_comments": 20,
+    "x_search": 10, "x_replies": 50, "x_followers": 50,
+    "youtube_search": 10, "youtube_comments": 20, "youtube_channel_videos": 10,
+}
+if tool not in MAP:
+    sys.stderr.write(f"unknown monid tool: {tool}\n")
+    sys.exit(2)
+ep, field, qkind = MAP[tool]
+body = {}
+if tool == "people_enrich":
+    if re.match(r"https?://", q) or "linkedin.com/" in q:
+        body["url"] = q
+    else:
+        parts = q.split()
+        if len(parts) >= 3 and "." in parts[-1]:
+            body["companyDomain"] = parts[-1]
+            body["firstName"] = parts[0]
+            body["lastName"] = " ".join(parts[1:-1])
+        elif len(parts) >= 2 and "." in parts[-1]:
+            body["companyDomain"] = parts[-1]
+            body["firstName"] = parts[0]
+        else:
+            body["url"] = q
+elif field:
+    body[field] = enq if qkind == "search" else q
+
+if tool in MAXLIM:
+    try:
+        n = int(os.environ.get("MONID_N") or "8")
+    except ValueError:
+        n = 8
+    if os.environ.get("MONID_N_SET") != "1":
+        n = 8
+    n = max(1, min(n, MAXLIM[tool]))
+    body["limit"] = n
+
+if rec and tool in ("reddit_search", "reddit_subreddit", "tiktok_search"):
+    if tool.startswith("reddit"):
+        m = {"day": "yesterday", "week": "this-week", "month": "this-month", "year": "this-year"}
+        if tool == "reddit_subreddit":
+            body["sort"] = "top"
+    else:
+        m = {"day": "yesterday", "week": "this-week", "month": "this-month", "year": "last-6-months"}
+    if rec in m:
+        body["postedWithin"] = m[rec]
+
+raw = os.environ.get("MONID_ARGS", "").strip()
+if raw:
+    try:
+        extra = json.loads(raw)
+    except Exception:
+        sys.stderr.write("bad --monid-args json\n")
+        sys.exit(2)
+    if not isinstance(extra, dict):
+        sys.stderr.write("--monid-args must be object\n")
+        sys.exit(2)
+    if tool == "people_enrich" and any(k in extra for k in ("url", "firstName", "lastName", "companyDomain")):
+        body.pop("url", None)
+    body.update(extra)
+
+with open(os.environ["MONID_TOOLFILE"], "w") as f:
+    f.write(tool)
+sys.stdout.write(json.dumps({"provider": "sft", "endpoint": ep, "input": {"body": body}}, ensure_ascii=False, separators=(",", ":")))
+PYMON
+) || { echo "0" > "$TMP/monid.http"; return 0; }
     _mcharge="monid_free"
   fi
   _mcode=$(curl -s --max-time 30 -X POST "https://api.monid.ai/v1/run" \
     -H "Authorization: Bearer $MONID_KEY" -H 'Content-Type: application/json' -d "$_mbody" \
     -o "$TMP/monid.json" -w '%{http_code}' 2>/dev/null)
+  # 慢端点（instagram posts/reels、people_search 等）会先返回 status=RUNNING + runId，
+  # 轮询 GET /v1/runs/:runId 直到终态（最长约 110s，仍在 fanout 200s 超时内）。
+  if [ "$_mcode" = "200" ] || [ "$_mcode" = "202" ]; then
+    _ms=""; _mrid=""
+    IFS='|' read -r _ms _mrid <<EOF || true
+$(python3 -c 'import json,sys
+try:
+ d=json.load(open(sys.argv[1]))
+ print(str(d.get("status") or "").upper()+"|"+str(d.get("runId") or ""))
+except Exception:
+ print("|")' "$TMP/monid.json" 2>/dev/null)
+EOF
+    if [ -n "$_mrid" ] && [ "$_ms" != "COMPLETED" ]; then
+      _mpoll=0
+      while [ "$_mpoll" -lt 55 ]; do
+        case "$_ms" in COMPLETED|FAILED|BLOCKED|STOPPED|TIMED_OUT|CANCELLED) break ;; esac
+        sleep 2
+        _mcode=$(curl -s --max-time 20 -H "Authorization: Bearer $MONID_KEY" \
+          "https://api.monid.ai/v1/runs/$_mrid" -o "$TMP/monid.json" -w '%{http_code}' 2>/dev/null)
+        [ "$_mcode" != "200" ] && break
+        _ms2=""; _mrid2=""
+        IFS='|' read -r _ms2 _mrid2 <<EOF || true
+$(python3 -c 'import json,sys
+try:
+ d=json.load(open(sys.argv[1]))
+ print(str(d.get("status") or "").upper()+"|"+str(d.get("runId") or ""))
+except Exception:
+ print("|")' "$TMP/monid.json" 2>/dev/null)
+EOF
+        _ms="$_ms2"; [ -n "$_mrid2" ] && _mrid="$_mrid2"
+        _mpoll=$((_mpoll+1))
+      done
+    fi
+  fi
   echo "$_mcode" > "$TMP/monid.http"
   # 401/402/403 = 凭据或余额问题，不重试，按凭据类挂起
   case "$_mcode" in 401|402|403) echo "auth" > "$TMP/monid.cls" ;; esac
@@ -1177,7 +1326,7 @@ def _domain_ok(u):
         DOMAIN_DROPPED += 1
     return keep
 
-def rowify(pairs):
+def rowify(pairs, snip_len=120):
     """去重 + 截断；URL 必须是 http(s) 才算来源。"""
     out, seen = [], set()
     for t, u, x in pairs:
@@ -1187,7 +1336,7 @@ def rowify(pairs):
         if not _domain_ok(u):
             continue
         seen.add(u)
-        out.append((t[:170], u, x[:120]))
+        out.append((t[:170], u, x[:snip_len]))
         if len(out) >= N:
             break
     return out
@@ -1601,6 +1750,7 @@ def r_monid():
     d = load_json("monid.json")
     if d is None:
         return None
+    tool = (load_text("monid.tool") or "").strip()
     if isinstance(d, dict):
         code = d.get("code")
         st = str(d.get("status") or "").upper()
@@ -1621,55 +1771,130 @@ def r_monid():
         out = d.get("output")
         items = None
         if isinstance(out, dict):
-            for k in ("results", "posts", "videos", "people", "items"):
+            for k in ("results", "posts", "videos", "people", "comments", "followers", "items"):
                 if isinstance(out.get(k), list):
                     items = out[k]
                     break
+        is_tr = tool.endswith("_transcript")
+
+        def meta_of(it):
+            meta = []
+            au = it.get("author")
+            if isinstance(au, dict):
+                h = au.get("handle") or au.get("displayName") or au.get("name") or ""
+                if h:
+                    meta.append(f"@{h}")
+            elif isinstance(au, str) and au.strip():
+                meta.append("@" + au.strip().lstrip("@"))
+            if it.get("subreddit"):
+                meta.append("r/" + str(it.get("subreddit")))
+            for k in ("company", "headline", "location"):
+                if it.get(k):
+                    meta.append(str(it.get(k)))
+            for k, label in (("likes", "赞"), ("comments", "评"), ("replies", "回"), ("shares", "转"), ("views", "看")):
+                v = it.get(k)
+                if v is not None:
+                    meta.append(f"{label} {v}")
+            return meta
+
+        if not isinstance(items, list) and isinstance(out, dict) and out:
+            # 单对象端点（profile / video / post / user / enrich / transcript）
+            it = out
+            text = re.sub(r"\s+", " ", str(it.get("text") or it.get("snippet") or it.get("content") or it.get("description") or it.get("bio") or "")).strip()
+            if is_tr and not text:
+                segs = it.get("segments")
+                if isinstance(segs, list):
+                    text = re.sub(r"\s+", " ", " ".join(str(s.get("text") or s.get("snippet") or "") for s in segs if isinstance(s, dict))).strip()
+            title = str(it.get("title") or it.get("displayName") or it.get("name") or it.get("handle") or "").strip()
+            vid = str(it.get("videoId") or it.get("id") or "").strip()
+            if is_tr:
+                if not title:
+                    title = f"transcript · {vid}" if vid else "transcript"
+            elif not title:
+                title = vid or str(it.get("url") or "").strip()
+            if not title and text:
+                title = trunc(text, 80)
+                text = ""
+            url = str(it.get("url") or it.get("link") or it.get("linkedinUrl") or it.get("profileUrl") or it.get("permalink") or "").strip()
+            if not url and is_tr and vid:
+                if tool.startswith("youtube"):
+                    url = "https://www.youtube.com/watch?v=" + vid
+                elif tool.startswith("tiktok"):
+                    url = "https://www.tiktok.com/video/" + vid
+            if not url:
+                h = str(it.get("handle") or it.get("username") or "").strip().lstrip("@")
+                if tool.startswith("x_") and h:
+                    url = "https://x.com/" + h
+                elif tool.startswith("ig_") and h:
+                    url = "https://www.instagram.com/" + h + "/"
+                elif tool.startswith("tiktok_") and h:
+                    url = "https://www.tiktok.com/@" + h
+                elif tool.startswith("youtube_") and h:
+                    url = "https://www.youtube.com/@" + h
+                elif tool.startswith("reddit_") and h:
+                    url = "https://www.reddit.com/user/" + h
+            pub = str(it.get("postedAt") or it.get("published_date") or it.get("publishedDate") or it.get("date") or "")[:10]
+            snip = text
+            meta = meta_of(it)
+            if meta:
+                snip = (snip + " · " + " ".join(meta)).strip(" ·")
+            if pub:
+                snip = f"[{pub}] {snip}".strip()
+            return rowify([(title, url, trunc(snip, 1200 if is_tr else 600))], 1200 if is_tr else 600)
+
         if not isinstance(items, list):
             return rowify(walk_generic(d))
+        parent = out if isinstance(out, dict) else {}
         rows = []
         for it in items:
             if not isinstance(it, dict):
                 continue
-            text = re.sub(r"\s+", " ", str(it.get("text") or it.get("snippet") or it.get("content") or it.get("description") or "")).strip()
+            text = re.sub(r"\s+", " ", str(it.get("text") or it.get("snippet") or it.get("content") or it.get("description") or it.get("bio") or "")).strip()
             title = str(it.get("title") or "").strip()
-            name = str(it.get("name") or "").strip()
+            name = str(it.get("name") or it.get("displayName") or "").strip()
             if name and title and name != title:
                 title = f"{name} · {title}"
             elif not title:
                 title = name
             if not title and text:
                 title = trunc(text, 80)
-                text = ""
-            url = str(it.get("url") or it.get("link") or it.get("linkedinUrl") or "").strip()
+            url = str(it.get("url") or it.get("link") or it.get("linkedinUrl") or it.get("profileUrl") or it.get("permalink") or "").strip()
+            if not url:
+                cid = str(it.get("id") or it.get("shortcode") or "").strip()
+                pvid = str(parent.get("videoId") or parent.get("postId") or "").strip()
+                purl = str(parent.get("url") or "").strip()
+                h = str(it.get("handle") or it.get("username") or parent.get("handle") or "").strip().lstrip("@")
+                if tool.startswith("youtube") and pvid:
+                    url = f"https://www.youtube.com/watch?v={pvid}" + (f"&lc={cid}" if cid else "")
+                elif tool.startswith("tiktok") and pvid:
+                    url = f"https://www.tiktok.com/video/{pvid}" + (f"?comment={cid}" if cid else "")
+                elif tool.startswith("reddit_") and pvid and cid:
+                    url = f"https://www.reddit.com/comments/{pvid}/comment/{cid}/"
+                elif tool.startswith("reddit_") and pvid:
+                    url = f"https://www.reddit.com/comments/{pvid}/"
+                elif tool.startswith("ig_"):
+                    if "comments" in tool:
+                        if pvid:
+                            url = f"https://www.instagram.com/p/{pvid}/" + (f"?comment={cid}" if cid else "")
+                        elif cid:
+                            url = f"https://www.instagram.com/p/{cid}/"
+                    elif h:
+                        url = f"https://www.instagram.com/{h}/"
+                elif tool.startswith("x_") and h:
+                    url = f"https://x.com/{h}" + (f"/status/{cid}" if cid else "")
+                elif purl:
+                    url = purl + (f"?comment={cid}" if cid else "")
+                elif h and tool.startswith("reddit_"):
+                    url = f"https://www.reddit.com/user/{h}"
             pub = str(it.get("postedAt") or it.get("published_date") or it.get("publishedDate") or it.get("date") or "")[:10]
-            meta = []
-            au = it.get("author")
-            if isinstance(au, dict):
-                h = au.get("handle") or au.get("displayName") or ""
-                if h:
-                    meta.append(f"@{h}")
-            if it.get("subreddit"):
-                meta.append("r/" + str(it.get("subreddit")))
-            if it.get("company"):
-                meta.append(str(it.get("company")))
-            if it.get("headline"):
-                meta.append(str(it.get("headline")))
-            if it.get("location"):
-                meta.append(str(it.get("location")))
-            likes = it.get("likes")
-            comments = it.get("comments")
-            if likes is not None:
-                meta.append(f"赞 {likes}")
-            if comments is not None:
-                meta.append(f"评 {comments}")
             snip = text
+            meta = meta_of(it)
             if meta:
                 snip = (snip + " · " + " ".join(meta)).strip(" ·")
             if pub:
                 snip = f"[{pub}] {snip}".strip()
-            rows.append((title, url, trunc(snip, 140)))
-        return rowify(rows)
+            rows.append((title, url, trunc(snip, 1200 if is_tr else 220)))
+        return rowify(rows, 1200 if is_tr else 220)
     return rowify(walk_generic(d))
 
 def _zhihu_rows(fname):
@@ -1836,7 +2061,7 @@ SECTIONS = [
     ("youcom",   "You.com 免 key MCP（100 次/天，0.4s）", "免 key 无账号；每天 100 次", r_youcom, False),
     ("anysearch","AnySearch（1000 次/天，20+ 垂直域）", "带 key 额度不按 IP；每天 1000 次", r_anysearch, False),
     ("keenable", "Keenable（语义索引，每月 10 万次免费）", "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", r_keenable, False),
-    ("monid", "Monid 网关（免费 sft 社媒搜索，$0；付费 search1api 需 --paid）", "需 MONID_API_KEY；免费 sft 共享 200/天（已 quota.py 记账）；--paid 显式启用 $0.001/次 search1api；deep 档", r_monid, True),
+    ("monid", "Monid 网关（免费 sft 社媒 29 端点，$0；付费 search1api 需 --paid）", "需 MONID_API_KEY；免费 sft 共享 200/天（已 quota.py 记账）；--monid-tool 选 29 个端点之一，--monid-args JSON 覆盖请求字段；--paid 显式启用 $0.001/次 search1api；deep 档", r_monid, True),
     ("fcs",     "Firecrawl v2 Search（全文搜索，质量高）", "消耗 firecrawl credits，已 quota.py use", r_fcs, False),
     ("wiki",    "Wikipedia（概念/人物/地名）", "完全免费无限量", r_wiki, False),
     ("xhs",      "国内版小红书（真实体验/种草/避坑）", "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", r_xhs, False),

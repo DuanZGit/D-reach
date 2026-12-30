@@ -486,6 +486,14 @@ impl Mctx {
     }
 
     fn rowify(&mut self, pairs: Vec<(Value, Value, Value)>) -> Vec<(String, String, String)> {
+        self.rowify_len(pairs, 120)
+    }
+
+    fn rowify_len(
+        &mut self,
+        pairs: Vec<(Value, Value, Value)>,
+        snip_len: usize,
+    ) -> Vec<(String, String, String)> {
         let n = self.n;
         let mut out: Vec<(String, String, String)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -513,7 +521,7 @@ impl Mctx {
             out.push((
                 t.chars().take(170).collect(),
                 u,
-                x.chars().take(120).collect(),
+                x.chars().take(snip_len).collect(),
             ));
             if out.len() >= n {
                 break;
@@ -1455,11 +1463,63 @@ fn r_anysearch(ctx: &mut Mctx) -> Res {
     Res::Rows(ctx.rowify(rows))
 }
 
+fn jfirst<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    for k in keys {
+        if let Some(x) = jget(v, k) {
+            if py_truthy(x) {
+                return Some(x);
+            }
+        }
+    }
+    None
+}
+
+fn monid_meta(it: &Value) -> Vec<String> {
+    let mut meta: Vec<String> = Vec::new();
+    if let Some(au) = jget(it, "author") {
+        if au.is_object() {
+            if let Some(h) = jfirst(au, &["handle", "displayName", "name"]) {
+                let s = py_str(h);
+                let s = s.trim();
+                if !s.is_empty() {
+                    meta.push(format!("@{}", s));
+                }
+            }
+        } else if let Some(s) = au.as_str() {
+            let t = s.trim().trim_start_matches('@');
+            if !t.is_empty() {
+                meta.push(format!("@{}", t));
+            }
+        }
+    }
+    if let Some(v) = jget(it, "subreddit").filter(|x| py_truthy(x)) {
+        meta.push(format!("r/{}", py_str(v)));
+    }
+    for k in ["company", "headline", "location"] {
+        if let Some(v) = jget(it, k).filter(|x| py_truthy(x)) {
+            meta.push(py_str(v));
+        }
+    }
+    for (k, label) in [
+        ("likes", "赞"),
+        ("comments", "评"),
+        ("replies", "回"),
+        ("shares", "转"),
+        ("views", "看"),
+    ] {
+        if let Some(v) = jget(it, k).filter(|x| !x.is_null()) {
+            meta.push(format!("{} {}", label, py_str(v)));
+        }
+    }
+    meta
+}
+
 fn r_monid(ctx: &mut Mctx) -> Res {
     let d = match ctx.load_json("monid.json") {
         Some(d) => d,
         None => return Res::None,
     };
+    let tool = ctx.load_text("monid.tool").unwrap_or_default().trim().to_string();
     let st = jget(&d, "status").map(py_str).unwrap_or_default().to_uppercase();
     if let Some(code) = jget(&d, "code") {
         if py_truthy(code) && st.is_empty() {
@@ -1506,11 +1566,12 @@ fn r_monid(ctx: &mut Mctx) -> Res {
             }
         }
     }
+    let is_tr = tool.ends_with("_transcript");
     let out = jget(&d, "output");
     let mut items: Option<&Vec<Value>> = None;
     if let Some(o) = out {
         if o.is_object() {
-            for k in ["results", "posts", "videos", "people", "items"] {
+            for k in ["results", "posts", "videos", "people", "comments", "followers", "items"] {
                 if let Some(Value::Array(a)) = jget(o, k) {
                     items = Some(a);
                     break;
@@ -1521,25 +1582,126 @@ fn r_monid(ctx: &mut Mctx) -> Res {
     let items = match items {
         Some(a) => a,
         None => {
+            if let Some(o) = out.filter(|x| x.is_object()) {
+                if o.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+                    let mut text = jfirst(o, &["text", "snippet", "content", "description", "bio"])
+                        .map(py_str)
+                        .unwrap_or_default();
+                    text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if is_tr && text.is_empty() {
+                        if let Some(Value::Array(segs)) = jget(o, "segments") {
+                            let joined: Vec<String> = segs
+                                .iter()
+                                .filter(|s| s.is_object())
+                                .map(|s| {
+                                    jfirst(s, &["text", "snippet"])
+                                        .map(py_str)
+                                        .unwrap_or_default()
+                                })
+                                .collect();
+                            text = joined.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+                        }
+                    }
+                    let vid = jfirst(o, &["videoId", "id"]).map(py_str).unwrap_or_default();
+                    let mut title = jfirst(o, &["title", "displayName", "name", "handle"])
+                        .map(py_str)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    if is_tr {
+                        if title.is_empty() {
+                            title = if !vid.is_empty() {
+                                format!("transcript · {}", vid)
+                            } else {
+                                "transcript".to_string()
+                            };
+                        }
+                    } else if title.is_empty() {
+                        title = if !vid.is_empty() {
+                            vid.clone()
+                        } else {
+                            jfirst(o, &["url"]).map(py_str).unwrap_or_default()
+                        };
+                    }
+                    if title.is_empty() && !text.is_empty() {
+                        title = trunc_str(&text, 80);
+                        text.clear();
+                    }
+                    let mut url = jfirst(o, &["url", "link", "linkedinUrl", "profileUrl", "permalink"])
+                        .map(py_str)
+                        .unwrap_or_default();
+                    if url.is_empty() && is_tr && !vid.is_empty() {
+                        if tool.starts_with("youtube") {
+                            url = format!("https://www.youtube.com/watch?v={}", vid);
+                        } else if tool.starts_with("tiktok") {
+                            url = format!("https://www.tiktok.com/video/{}", vid);
+                        }
+                    }
+                    if url.is_empty() {
+                        let h = jfirst(o, &["handle", "username"])
+                            .map(py_str)
+                            .unwrap_or_default()
+                            .trim()
+                            .trim_start_matches('@')
+                            .to_string();
+                        if tool.starts_with("x_") && !h.is_empty() {
+                            url = format!("https://x.com/{}", h);
+                        } else if tool.starts_with("ig_") && !h.is_empty() {
+                            url = format!("https://www.instagram.com/{}/", h);
+                        } else if tool.starts_with("tiktok_") && !h.is_empty() {
+                            url = format!("https://www.tiktok.com/@{}", h);
+                        } else if tool.starts_with("youtube_") && !h.is_empty() {
+                            url = format!("https://www.youtube.com/@{}", h);
+                        } else if tool.starts_with("reddit_") && !h.is_empty() {
+                            url = format!("https://www.reddit.com/user/{}", h);
+                        }
+                    }
+                    let pubd: String = jfirst(o, &["postedAt", "published_date", "publishedDate", "date"])
+                        .map(py_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(10)
+                        .collect();
+                    let mut snip = text.trim().to_string();
+                    let meta = monid_meta(o);
+                    if !meta.is_empty() {
+                        if !snip.is_empty() {
+                            snip.push_str(" · ");
+                        }
+                        snip.push_str(&meta.join(" "));
+                    }
+                    if !pubd.is_empty() {
+                        snip = format!("[{}] {}", pubd, snip).trim().to_string();
+                    }
+                    let lim = if is_tr { 1200 } else { 600 };
+                    let rows = vec![(
+                        s_val(&title),
+                        s_val(&url),
+                        s_val(&trunc_str(&snip, lim)),
+                    )];
+                    return Res::Rows(ctx.rowify_len(rows, lim));
+                }
+            }
             let pairs = walk_generic(ctx, &d);
             return Res::Rows(ctx.rowify(pairs));
         }
     };
     let mut rows: Vec<(Value, Value, Value)> = Vec::new();
+    let parent = out.unwrap_or(&Value::Null);
     for it in items {
         if !it.is_object() {
             continue;
         }
-        let raw = jget(it, "text")
-            .filter(|x| py_truthy(x))
-            .or_else(|| jget(it, "snippet").filter(|x| py_truthy(x)))
-            .or_else(|| jget(it, "content").filter(|x| py_truthy(x)))
-            .or_else(|| jget(it, "description").filter(|x| py_truthy(x)))
+        let mut text = jfirst(it, &["text", "snippet", "content", "description", "bio"])
             .map(py_str)
             .unwrap_or_default();
-        let mut text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut title = jget(it, "title").map(py_str).unwrap_or_default().trim().to_string();
-        let name = jget(it, "name").map(py_str).unwrap_or_default().trim().to_string();
+        let name = jfirst(it, &["name", "displayName"])
+            .map(py_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if !name.is_empty() && !title.is_empty() && name != title {
             title = format!("{} · {}", name, title);
         } else if title.is_empty() {
@@ -1547,50 +1709,80 @@ fn r_monid(ctx: &mut Mctx) -> Res {
         }
         if title.is_empty() && !text.is_empty() {
             title = trunc_str(&text, 80);
-            text.clear();
         }
-        let url = jget(it, "url")
-            .filter(|x| py_truthy(x))
-            .or_else(|| jget(it, "link").filter(|x| py_truthy(x)))
-            .or_else(|| jget(it, "linkedinUrl").filter(|x| py_truthy(x)))
+        let mut url = jfirst(it, &["url", "link", "linkedinUrl", "profileUrl", "permalink"])
             .map(py_str)
             .unwrap_or_default();
-        let pubd: String = jget(it, "postedAt")
-            .or_else(|| jget(it, "published_date"))
-            .or_else(|| jget(it, "publishedDate"))
-            .or_else(|| jget(it, "date"))
-            .filter(|x| py_truthy(x))
+        if url.is_empty() {
+            let cid = jfirst(it, &["id", "shortcode"])
+                .map(py_str)
+                .unwrap_or_default();
+            let pvid = jfirst(parent, &["videoId", "postId"])
+                .map(py_str)
+                .unwrap_or_default();
+            let purl = jget(parent, "url")
+                .filter(|x| py_truthy(x))
+                .map(py_str)
+                .unwrap_or_default();
+            let h = jfirst(it, &["handle", "username"])
+                .or_else(|| jget(parent, "handle").filter(|x| py_truthy(x)))
+                .map(py_str)
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches('@')
+                .to_string();
+            let hash = if cid.is_empty() {
+                String::new()
+            } else {
+                format!("?comment={}", cid)
+            };
+            if tool.starts_with("youtube") && !pvid.is_empty() {
+                let lc = if cid.is_empty() {
+                    String::new()
+                } else {
+                    format!("&lc={}", cid)
+                };
+                url = format!("https://www.youtube.com/watch?v={}{}", pvid, lc);
+            } else if tool.starts_with("tiktok") && !pvid.is_empty() {
+                url = format!("https://www.tiktok.com/video/{}{}", pvid, hash);
+            } else if tool.starts_with("reddit_") && !pvid.is_empty() && !cid.is_empty() {
+                url = format!("https://www.reddit.com/comments/{}/comment/{}/", pvid, cid);
+            } else if tool.starts_with("reddit_") && !pvid.is_empty() {
+                url = format!("https://www.reddit.com/comments/{}/", pvid);
+            } else if tool.starts_with("ig_") {
+                if tool.contains("comments") {
+                    if !pvid.is_empty() {
+                        url = format!("https://www.instagram.com/p/{}/{}", pvid, hash);
+                    } else if !cid.is_empty() {
+                        url = format!("https://www.instagram.com/p/{}/", cid);
+                    }
+                } else if !h.is_empty() {
+                    url = format!("https://www.instagram.com/{}/", h);
+                }
+            } else if tool.starts_with("x_") && !h.is_empty() {
+                url = format!(
+                    "https://x.com/{}{}",
+                    h,
+                    if cid.is_empty() {
+                        String::new()
+                    } else {
+                        format!("/status/{}", cid)
+                    }
+                );
+            } else if !purl.is_empty() {
+                url = format!("{}{}", purl, hash);
+            } else if tool.starts_with("reddit_") && !h.is_empty() {
+                url = format!("https://www.reddit.com/user/{}", h);
+            }
+        }
+        let pubd: String = jfirst(it, &["postedAt", "published_date", "publishedDate", "date"])
             .map(py_str)
             .unwrap_or_default()
             .chars()
             .take(10)
             .collect();
-        let mut meta: Vec<String> = Vec::new();
-        if let Some(au) = jget(it, "author").filter(|x| x.is_object()) {
-            let h = jget(au, "handle")
-                .filter(|x| py_truthy(x))
-                .or_else(|| jget(au, "displayName").filter(|x| py_truthy(x)))
-                .map(py_str)
-                .unwrap_or_default();
-            if !h.is_empty() {
-                meta.push(format!("@{}", h));
-            }
-        }
-        if let Some(v) = jget(it, "subreddit").filter(|x| py_truthy(x)) {
-            meta.push(format!("r/{}", py_str(v)));
-        }
-        for k in ["company", "headline", "location"] {
-            if let Some(v) = jget(it, k).filter(|x| py_truthy(x)) {
-                meta.push(py_str(v));
-            }
-        }
-        if let Some(v) = jget(it, "likes").filter(|x| !x.is_null()) {
-            meta.push(format!("赞 {}", py_str(v)));
-        }
-        if let Some(v) = jget(it, "comments").filter(|x| !x.is_null()) {
-            meta.push(format!("评 {}", py_str(v)));
-        }
         let mut snip = text.trim().to_string();
+        let meta = monid_meta(it);
         if !meta.is_empty() {
             if !snip.is_empty() {
                 snip.push_str(" · ");
@@ -1600,13 +1792,10 @@ fn r_monid(ctx: &mut Mctx) -> Res {
         if !pubd.is_empty() {
             snip = format!("[{}] {}", pubd, snip).trim().to_string();
         }
-        rows.push((
-            s_val(&title),
-            s_val(&url),
-            s_val(&trunc_str(&snip, 140)),
-        ));
+        let lim = if is_tr { 1200 } else { 220 };
+        rows.push((s_val(&title), s_val(&url), s_val(&trunc_str(&snip, lim))));
     }
-    Res::Rows(ctx.rowify(rows))
+    Res::Rows(ctx.rowify_len(rows, if is_tr { 1200 } else { 220 }))
 }
 
 fn r_keenable(ctx: &mut Mctx) -> Res {
@@ -2047,7 +2236,7 @@ pub static SECTIONS: &[Section] = &[
     Section { key: "youcom", name: "You.com 免 key MCP（100 次/天，0.4s）", note: "免 key 无账号；每天 100 次", deep_only: false },
     Section { key: "anysearch", name: "AnySearch（1000 次/天，20+ 垂直域）", note: "带 key 额度不按 IP；每天 1000 次", deep_only: false },
     Section { key: "keenable", name: "Keenable（语义索引，每月 10 万次免费）", note: "配 KEENABLE_API_KEY 走官方端点；无 key 走公共端点，不记账", deep_only: false },
-    Section { key: "monid", name: "Monid 网关（免费 sft 社媒搜索，$0；付费 search1api 需 --paid）", note: "需 MONID_API_KEY；免费 sft 共享 200/天；--paid 显式启用 $0.001/次 search1api，deep 档", deep_only: true },
+    Section { key: "monid", name: "Monid 网关（免费 sft 社媒 29 端点，$0；付费 search1api 需 --paid）", note: "需 MONID_API_KEY；免费 sft 共享 200/天；--monid-tool 选 29 个端点之一，--monid-args JSON 覆盖请求字段；--paid 显式启用 $0.001/次 search1api，deep 档", deep_only: true },
     Section { key: "fcs", name: "Firecrawl v2 Search（全文搜索，质量高）", note: "消耗 firecrawl credits，已 quota.py use", deep_only: false },
     Section { key: "wiki", name: "Wikipedia（概念/人物/地名）", note: "完全免费无限量", deep_only: false },
     Section { key: "xhs", name: "国内版小红书（真实体验/种草/避坑）", note: "可选 xhs CLI；缺少时按未配置跳过；需登录态；冷却 2 分钟", deep_only: false },

@@ -169,7 +169,7 @@ $环境变量 → ~/.config/agents/env（用户级集中 env）→ <技能目录
 | You.com（fanout 已接，按需/专项通道） | `YOU_API_KEY` | you.com/platform（免费档 100 次/天走免 Key MCP；有 key 走官方 REST 且受 `gate youcom` 日限额管控，**$5/1,000 次**，p50 约 0.4s） |
 | ~~腾讯元宝搜索 WSA~~ | 已弃用（2026-11-22 移除，按量计费且从未配 key） | — |
 | Keenable（fanout 已接，base 档） | `KEENABLE_API_KEY` | keenable.ai（Google 登录即领，每月 10 万次免费；无 key 时 fanout 走 `/v1/search/public` 公共端点） |
-| Monid（fanout 已接，deep 档，默认免费） | `MONID_API_KEY` | monid.ai（默认 sft 免费社媒搜索，$0，共享 200 次/天；付费 search1api $0.001/次仅显式 `--paid` 或 `D_REACH_MONID_PAID=1` 才走；只在 `--deep` 或 `--on monid` 时跑） |
+| Monid（fanout 已接，deep 档，默认免费） | `MONID_API_KEY` | monid.ai（默认 sft 免费社媒 29 个端点，$0，共享 200 次/天；`--monid-tool <name>` 选端点，`--monid-args '<json>'` 覆盖请求字段；付费 search1api $0.001/次仅显式 `--paid` 或 `D_REACH_MONID_PAID=1` 且未指定工具才走；只在 `--deep` 或 `--on monid` 时跑） |
 
 > **You.com 必须优先走官方 REST**：免 Key MCP（`?profile=free`）实测握手三步各要 40 秒以上、英文查询 100% 超时；配了 `YOU_API_KEY` 时 `f_youcom` 直接打 `GET https://api.you.com/v1/search`（2 秒回），MCP 只在无 key 时作兜底。按次计费，单价记在 `quota.py:UNIT_PRICE_USD`，`quota.py budget` 会折算成美元并在超过 `SPEND_WARN_USD`（默认 $20/月）时提醒。You.com 没有公开的余额查询接口，余额只能看控制台。
 

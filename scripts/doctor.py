@@ -125,7 +125,7 @@ CHANNELS = {
         required_keys=("MONID_API_KEY",), quota="monid_free",
         cost="免费（付费 search1api 需 --paid）", caps=("社媒",),
         hosts=("api.monid.ai",), live=False,
-        note="默认 sft 免费社媒搜索（reddit/tiktok/youtube/x/linkedin，$0，共享 200/天）；付费 search1api $0.001/次仅显式 --paid；deep 档"),
+        note="默认 sft 免费社媒 29 个端点（reddit/tiktok/youtube/x/linkedin/instagram/people，$0，共享 200/天）；--monid-tool 选端点，--monid-args 覆盖请求字段；付费 search1api $0.001/次仅显式 --paid；deep 档"),
     "fcs": dict(
         required_keys=("FIRECRAWL_API_KEY",), quota="firecrawl",
         cost="限额", caps=("综合",),

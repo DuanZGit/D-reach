@@ -138,13 +138,22 @@
 - **代价**：带 key 每月 10 万次免费，超额 $4/1,000 次（402 `insufficient_credits` 不重试）；无 key 按 IP 限速、不计费。不记 quota。
 - **别用它做**：把 `mode` 写成 `pro`/`realtime` 之外的值（400）。
 
-### `monid` Monid 网关（默认免费 sft 社媒搜索；付费 search1api 需显式 `--paid`，deep 档）
-- **接口（默认免费）**：`POST https://api.monid.ai/v1/run`，header `Authorization: Bearer $MONID_API_KEY`；provider `sft`，按 query/域名里的平台关键词路由到 `/free/{reddit,tiktok,youtube,x,linkedin}/search`（无线索默认 reddit；LinkedIn 传 `keywords`，其余传 `query` + `limit` + 可选 `postedWithin`）。$0/次，结果在 `output.posts[]` 或 `output.videos[]`/`output.people[]`。
+### `monid` Monid 网关（免费 sft 社媒 29 个端点；付费 search1api 需显式 `--paid`，deep 档）
+- **接口（默认免费）**：`POST https://api.monid.ai/v1/run`，header `Authorization: Bearer $MONID_API_KEY`；provider `sft`，`--monid-tool <name>` 选端点（不传时按 query/域名里的平台关键词选搜索端点，无线索默认 reddit）。$0/次。
+- **免费端点（29 个）**：
+  - Instagram：`ig_profile` `/free/instagram/profile`、`ig_posts` `/free/instagram/posts`、`ig_reels` `/free/instagram/reels`、`ig_comments` `/free/instagram/comments`
+  - LinkedIn：`li_search` `/free/linkedin/search`、`li_enrich` `/free/linkedin/enrich`
+  - People：`people_enrich` `/free/people/enrich`（取 work email）、`people_search` `/free/people/search-by-description`（约 1 分钟，3/min 30/day）
+  - Reddit：`reddit_search` `/free/reddit/search`、`reddit_subreddit` `/free/reddit/subreddit-posts`、`reddit_post` `/free/reddit/post`、`reddit_comments` `/free/reddit/comments`、`reddit_user` `/free/reddit/user`
+  - TikTok：`tiktok_search` `/free/tiktok/search`、`tiktok_videos` `/free/tiktok/videos`、`tiktok_video` `/free/tiktok/video`、`tiktok_comments` `/free/tiktok/comments`、`tiktok_profile` `/free/tiktok/profile`、`tiktok_transcript` `/free/tiktok/transcript`
+  - X：`x_search` `/free/x/search`、`x_profile` `/free/x/profile`、`x_replies` `/free/x/replies`、`x_followers` `/free/x/followers`
+  - YouTube：`youtube_search` `/free/youtube/search`、`youtube_video` `/free/youtube/video`、`youtube_comments` `/free/youtube/comments`、`youtube_channel` `/free/youtube/channel`、`youtube_channel_videos` `/free/youtube/channel-videos`、`youtube_transcript` `/free/youtube/transcript`
+- **参数映射**：query 对搜索类端点=检索词（有 `--en` 用英文版），对资料/内容类端点=handle/URL/ID；`--n` 按端点上限自动 clamp；`--recency` 映射 reddit/tiktok 的 `postedWithin`；`--monid-args '<json>'` 覆盖/补充任意请求 body 字段（如 `{"sort":"new"}`、LinkedIn 的 `{"company":"OpenAI"}`）。
 - **免费限额**：sft 免费社媒工具共享 50/时、200/天，全部 sft 端点共享 300/天（00:00 UTC 重置，空结果不计）；已按 `monid_free` 记 200/天。
-- **接口（付费，显式开启）**：`--paid` 或 `D_REACH_MONID_PAID=1` 时改走 provider `search1api`、endpoint `/search`（`output.results[].{title,link,snippet,published_date}`），$0.001/次（预充值余额，余额不足 402 按凭据类挂起），已记 `monid` 300 次/月保守线 ≈ $0.30。
-- **擅长**：免费社媒关键词检索（Reddit/X/YouTube/TikTok/LinkedIn）；付费 search1api 作为强需求时的一路补刀。
-- **不擅长**：免费端点只覆盖社媒搜索，不含通用网页；免费额度按工作区共享。
-- **别用它做**：默认或自动类别里跑付费 search1api（会花钱）；付费必须显式加 `--paid`。
+- **接口（付费，显式开启）**：`--paid` 或 `D_REACH_MONID_PAID=1` 且未指定 `--monid-tool` 时改走 provider `search1api`、endpoint `/search`（`output.results[].{title,link,snippet,published_date}`），$0.001/次（预充值余额，余额不足 402 按凭据类挂起），已记 `monid` 300 次/月保守线 ≈ $0.30。
+- **擅长**：社媒搜索/主页/帖子/评论/粉丝/关注者/视频/转录/人物/LinkedIn 资料；一条通道覆盖 29 个免费端点。
+- **不擅长**：免费端点只覆盖社媒与人物资料，不含通用网页；免费额度按工作区共享；单对象端点输出不是列表，解析器会拼成一行（transcript 保留长文本，约 1200 字）。
+- **别用它做**：默认或自动类别里跑付费 search1api（会花钱）；付费必须显式加 `--paid`；同时传 `--paid` 和 `--monid-tool` 时按免费端点走。
 
 ### `fcs` Firecrawl v2 Search · 全文搜索
 - **接口**：`POST https://api.firecrawl.dev/v2/search`；默认请求 8 条结果，显式 `--n` 可调整（v2 上限 100），读取 `data.web`。
